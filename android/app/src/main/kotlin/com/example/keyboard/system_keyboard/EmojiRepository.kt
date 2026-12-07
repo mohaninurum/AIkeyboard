@@ -152,9 +152,25 @@ object EmojiRepository {
         }
     }
 
+    private val whitespaceRegex = Regex("""\s+""")
+    private val nonAlnumRegex = Regex("""[^a-z0-9]""")
+
+    private val exactKeywordIndex: Map<String, List<String>> by lazy {
+        val map = HashMap<String, MutableList<String>>(256)
+        for (item in catalog) {
+            for (kw in item.keywords) {
+                map.getOrPut(kw) { mutableListOf() }.add(item.emoji)
+            }
+        }
+        map
+    }
+
+    private val allKeywords: List<String> by lazy { exactKeywordIndex.keys.toList() }
+
     fun searchEmojis(query: String): List<String> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return trendingEmojis
+        exactKeywordIndex[q]?.let { if (it.isNotEmpty()) return it.distinct() }
         return catalog
             .filter { item -> item.keywords.any { it.contains(q) } || item.emoji == q }
             .map { it.emoji }
@@ -162,16 +178,21 @@ object EmojiRepository {
     }
 
     fun predictEmojisForText(text: String): List<String> {
-        val words = text.lowercase().split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (text.isBlank()) return emptyList()
+        val words = text.lowercase().split(whitespaceRegex).filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
         val lastWords = words.takeLast(3)
         val matches = LinkedHashSet<String>()
         for (w in lastWords.reversed()) {
-            val clean = w.replace(Regex("""[^a-z0-9]"""), "")
+            val clean = w.replace(nonAlnumRegex, "")
             if (clean.length < 2) continue
-            for (item in catalog) {
-                if (item.keywords.any { it == clean || (clean.length >= 3 && it.startsWith(clean)) }) {
-                    matches.add(item.emoji)
+            exactKeywordIndex[clean]?.let { matches.addAll(it) }
+            if (clean.length >= 3 && matches.size < 5) {
+                for (kw in allKeywords) {
+                    if (kw.startsWith(clean)) {
+                        exactKeywordIndex[kw]?.let { matches.addAll(it) }
+                        if (matches.size >= 5) break
+                    }
                 }
             }
         }

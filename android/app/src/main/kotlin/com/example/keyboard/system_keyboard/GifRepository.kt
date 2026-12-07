@@ -143,13 +143,28 @@ class GifRepository(private val context: Context, private val prefs: KeyboardPre
         }
     }
 
+    private val whitespaceRegex = Regex("""\s+""")
+    private val tagIndex: Map<String, List<GifItem>> by lazy {
+        val map = HashMap<String, MutableList<GifItem>>(128)
+        for (item in curatedCatalog) {
+            for (tag in item.tags) {
+                map.getOrPut(tag.lowercase()) { mutableListOf() }.add(item)
+            }
+        }
+        map
+    }
+
     fun suggestForConversation(textBeforeCursor: String): List<GifItem> {
         val q = textBeforeCursor.lowercase().trim()
         if (q.isEmpty()) return emptyList()
-        val words = q.split(Regex("""\s+""")).takeLast(6)
-        return curatedCatalog.filter { item ->
-            words.any { w -> w.length >= 2 && item.tags.any { tag -> tag.contains(w) || w.contains(tag) } }
-        }.take(6)
+        val words = q.split(whitespaceRegex).takeLast(6)
+        val result = LinkedHashSet<GifItem>()
+        for (w in words) {
+            if (w.length < 2) continue
+            tagIndex[w]?.let { result.addAll(it) }
+            if (result.size >= 6) break
+        }
+        return result.take(6)
     }
 
     fun search(query: String, isStickerMode: Boolean, onResult: (List<GifItem>, String?) -> Unit) {

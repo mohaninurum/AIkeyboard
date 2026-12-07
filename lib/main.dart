@@ -1,11 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'screens/ai_studio_screen.dart';
-import 'screens/emoji_hub_screen.dart';
-import 'screens/fun_replies_screen.dart';
-import 'screens/gif_hub_screen.dart';
 import 'screens/privacy_screen.dart';
-import 'screens/productivity_screen.dart';
 import 'services/platform_bridge.dart';
 import 'sounds_screen.dart';
 import 'themes_screen.dart';
@@ -95,11 +90,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         title: const Text('AIKeyboard'),
-        centerTitle: true,
         actions: [
           IconButton(
+            icon: const Icon(Icons.palette_outlined),
+            tooltip: 'Themes & Layout',
+            onPressed: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemesScreen()));
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.volume_up_outlined),
+            tooltip: 'Sounds & Haptics',
+            onPressed: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const SoundsScreen()));
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.shield_outlined),
-            tooltip: 'Privacy & Security',
+            tooltip: 'Privacy Controls',
             onPressed: () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyScreen()));
             },
@@ -135,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'AI Smart Reply • Trending GIFs & Memes • Emoji Combos • Custom Studio',
+                    'Handwriting • Trending GIFs & Memes • Emoji Combos • Custom Studio',
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: cs.onPrimaryContainer.withValues(alpha: 0.85),
                         ),
@@ -182,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               decoration: InputDecoration(
                 labelText: 'Test your keyboard (text, emojis & GIFs)',
-                hintText: 'Tap here to try AI, Swipe, Emoji & GIFs...',
+                hintText: 'Tap here to try Handwriting, Swipe, Emoji & GIFs...',
                 prefixIcon: const Icon(Icons.edit),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                 filled: true,
@@ -253,45 +261,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               children: [
                 _featureTile(
                   context,
-                  icon: Icons.auto_awesome,
-                  title: 'AI Smart Studio',
-                  subtitle: 'Reply, Grammar, Rewrite, Translate',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AiStudioScreen())),
-                ),
-                _featureTile(
-                  context,
-                  icon: Icons.gif_box_outlined,
-                  title: 'GIFs & Memes',
-                  subtitle: 'Trending, Savage, Stickers, Search',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GifHubScreen())),
-                ),
-                _featureTile(
-                  context,
-                  icon: Icons.emoji_emotions_outlined,
-                  title: 'Emoji & Combos',
-                  subtitle: 'Trending, Predictions, Custom Combos',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EmojiHubScreen())),
-                ),
-                _featureTile(
-                  context,
                   icon: Icons.palette_outlined,
                   title: 'Themes & Layout',
-                  subtitle: 'Gradients, Bg Image, Height & Keys',
+                  subtitle: 'Gradients, Neon Wave, Bg Image & Keys',
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemesScreen())),
-                ),
-                _featureTile(
-                  context,
-                  icon: Icons.chat_outlined,
-                  title: 'Fun & Captions',
-                  subtitle: 'Savage, Flirty, Wishes, Slang',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FunRepliesScreen())),
-                ),
-                _featureTile(
-                  context,
-                  icon: Icons.content_paste,
-                  title: 'Clipboard & Typing',
-                  subtitle: 'Templates, Shortcuts, Languages',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductivityScreen())),
                 ),
                 _featureTile(
                   context,
@@ -299,13 +272,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   title: 'Sounds & Haptics',
                   subtitle: 'Mechanical, Water, Vibration',
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SoundsScreen())),
-                ),
-                _featureTile(
-                  context,
-                  icon: Icons.shield_outlined,
-                  title: 'Privacy Controls',
-                  subtitle: 'Incognito, Shield & Data Wipe',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyScreen())),
                 ),
               ],
             ),

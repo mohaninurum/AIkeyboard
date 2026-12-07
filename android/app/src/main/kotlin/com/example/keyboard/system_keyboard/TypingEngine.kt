@@ -19,6 +19,18 @@ data class SuggestionResult(
 
 class TypingEngine(private val prefs: KeyboardPreferences) {
 
+    private val whitespaceRegex = Regex("""\s+""")
+    private val nonAzRegex = Regex("""[^a-z]""")
+    private val lastTokenRegex = Regex("""([^\s]+)$""")
+    private val prevWordAfterSpaceRegex = Regex("""([a-zA-Z\u0900-\u097F]+)\s+$""")
+    private val composingWordRegex = Regex("""([a-zA-Z'\u0900-\u097F]+)$""")
+    private val prevWordBeforeComposingRegex = Regex("""([a-zA-Z]+)\s+[a-zA-Z']+$""")
+
+    private var cachedVocabLang: String? = null
+    private var cachedVocabVersion: Int = -1
+    private var cachedVocab: List<String> = emptyList()
+    private var cachedVocabLowerSet: Set<String> = emptySet()
+
     private val englishWords = listOf(
         "the", "be", "to", "of", "and", "a", "in", "that", "have", "I", "it", "for", "not", "on", "with",
         "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her",
@@ -97,18 +109,188 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
         "khush" to "खुश"
     )
 
-    private val spanishWords = listOf(
-        "hola", "gracias", "buenos", "dias", "buenas", "noches", "tardes", "como", "estas", "bien",
-        "muy", "por", "favor", "amigo", "amiga", "amor", "familia", "casa", "trabajo", "si", "no",
-        "claro", "perfecto", "genial", "feliz", "cumpleanos", "manana", "hoy", "ahora", "luego",
-        "adios", "hasta", "pronto", "te", "quiero", "mucho", "tiempo", "vida", "fiesta", "comida"
-    )
-
-    private val frenchWords = listOf(
-        "bonjour", "bonsoir", "salut", "merci", "beaucoup", "comment", "allez", "vous", "ca", "va",
-        "bien", "tres", "oui", "non", "sil", "plait", "ami", "amie", "amour", "famille", "maison",
-        "travail", "demain", "aujourd", "hui", "maintenant", "bientot", "au", "revoir", "joyeux",
-        "anniversaire", "super", "genial", "parfait", "bonne", "journee", "soiree", "nuit"
+    private val hinglishToHindiMap = mapOf(
+        "namaste" to "नमस्ते",
+        "namaskar" to "नमस्कार",
+        "pranam" to "प्रणाम",
+        "kya" to "क्या",
+        "kaise" to "कैसे",
+        "kaisa" to "कैसा",
+        "kaisi" to "कैसी",
+        "hai" to "है",
+        "hain" to "हैं",
+        "hoon" to "हूँ",
+        "hu" to "हूँ",
+        "ho" to "हो",
+        "tha" to "था",
+        "thi" to "थी",
+        "the" to "थे",
+        "haan" to "हाँ",
+        "han" to "हाँ",
+        "hanji" to "हाँजी",
+        "nahi" to "नहीं",
+        "nhi" to "नहीं",
+        "na" to "ना",
+        "theek" to "ठीक",
+        "thik" to "ठीक",
+        "accha" to "अच्छा",
+        "acha" to "अच्छा",
+        "acchi" to "अच्छी",
+        "shukriya" to "शुक्रिया",
+        "dhanyawad" to "धन्यवाद",
+        "dhanyavad" to "धन्यवाद",
+        "bhai" to "भाई",
+        "bhaiya" to "भैया",
+        "bhiya" to "भिया",
+        "behen" to "बहन",
+        "dost" to "दोस्त",
+        "yaar" to "यार",
+        "pyaar" to "प्यार",
+        "pyar" to "प्यार",
+        "dil" to "दिल",
+        "ghar" to "घर",
+        "aaj" to "आज",
+        "kal" to "कल",
+        "parso" to "परसों",
+        "abhi" to "अभी",
+        "baad" to "बाद",
+        "subah" to "सुबह",
+        "shaam" to "शाम",
+        "sham" to "शाम",
+        "raat" to "रात",
+        "suprabhat" to "सुप्रभात",
+        "shubh" to "शुभ",
+        "ratriy" to "रात्रि",
+        "ratri" to "रात्रि",
+        "khana" to "खाना",
+        "paani" to "पानी",
+        "pani" to "पानी",
+        "chai" to "चाय",
+        "bahut" to "बहुत",
+        "bht" to "बहुत",
+        "badiya" to "बढ़िया",
+        "badhiya" to "बढ़िया",
+        "mast" to "मस्त",
+        "maza" to "मज़ा",
+        "khush" to "खुश",
+        "khushi" to "खुशी",
+        "main" to "मैं",
+        "mein" to "मैं",
+        "hum" to "हम",
+        "tum" to "तुम",
+        "aap" to "आप",
+        "mera" to "मेरा",
+        "meri" to "मेरी",
+        "mere" to "मेरे",
+        "tera" to "तेरा",
+        "teri" to "तेरी",
+        "tere" to "तेरे",
+        "hamara" to "हमारा",
+        "tumhara" to "तुम्हारा",
+        "aapka" to "आपका",
+        "mujhe" to "मुझे",
+        "mjhe" to "मुझे",
+        "tujhe" to "तुझे",
+        "kar" to "कर",
+        "karo" to "करो",
+        "karna" to "करना",
+        "raha" to "रहा",
+        "rahi" to "रही",
+        "rahe" to "रहे",
+        "chal" to "चल",
+        "chalo" to "चलो",
+        "aao" to "आओ",
+        "aaya" to "आया",
+        "aayi" to "आयी",
+        "gaya" to "गया",
+        "gayi" to "गयी",
+        "jao" to "जाओ",
+        "jana" to "जाना",
+        "kaha" to "कहा",
+        "kahan" to "कहाँ",
+        "yahan" to "यहाँ",
+        "wahan" to "वहाँ",
+        "idhar" to "इधर",
+        "udhar" to "उधर",
+        "jaldi" to "जल्दी",
+        "baat" to "बात",
+        "batao" to "बताओ",
+        "suno" to "सुनो",
+        "dekho" to "देखो",
+        "samajh" to "समझ",
+        "pata" to "पता",
+        "kaam" to "काम",
+        "samay" to "समय",
+        "paisa" to "पैसा",
+        "zindagi" to "ज़िंदगी",
+        "duniya" to "दुनिया",
+        "bhagwan" to "भगवान",
+        "ishwar" to "ईश्वर",
+        "janamdin" to "जन्मदिन",
+        "badhai" to "बधाई",
+        "mubarak" to "मुबारक",
+        "diwali" to "दीवाली",
+        "holi" to "होली",
+        "bharat" to "भारत",
+        "hindi" to "हिन्दी",
+        "maaf" to "माफ़",
+        "kripya" to "कृपया",
+        "zaroor" to "ज़रूर",
+        "bilkul" to "बिल्कुल",
+        "sahi" to "सही",
+        "galat" to "गलत",
+        "thoda" to "थोड़ा",
+        "zyada" to "ज़्यादा",
+        "bada" to "बड़ा",
+        "chhota" to "छोटा",
+        "naya" to "नया",
+        "purana" to "पुराना",
+        "ji" to "जी",
+        "ram" to "राम",
+        "krishna" to "कृष्ण",
+        "eesu" to "ईसु",
+        "isu" to "ईसु",
+        "lajarya" to "लाजर्या",
+        "laajarya" to "लाजर्या",
+        "yeshu" to "यीशु",
+        "surya" to "सूर्य",
+        "ladka" to "लड़का",
+        "ladki" to "लड़की",
+        "parivar" to "परिवार",
+        "subh" to "शुभ",
+        "milte" to "मिलते",
+        "milo" to "मिलो",
+        "ja" to "जा",
+        "aa" to "आ",
+        "le" to "ले",
+        "de" to "दे",
+        "se" to "से",
+        "ko" to "को",
+        "ka" to "का",
+        "ki" to "की",
+        "ke" to "के",
+        "me" to "में",
+        "par" to "पर",
+        "aur" to "और",
+        "ya" to "या",
+        "bhi" to "भी",
+        "hi" to "ही",
+        "to" to "तो",
+        "ab" to "अब",
+        "kab" to "कब",
+        "jab" to "जब",
+        "tab" to "तब",
+        "kyu" to "क्यूँ",
+        "kyun" to "क्यूँ",
+        "kyunki" to "क्योंकि",
+        "isliye" to "इसलिए",
+        "lekin" to "लेकिन",
+        "agar" to "अगर",
+        "phir" to "फिर",
+        "fir" to "फिर",
+        "sab" to "सब",
+        "kuch" to "कुछ",
+        "koi" to "कोई"
     )
 
     private val commonTypos = mapOf(
@@ -208,12 +390,11 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
 
     fun detectLanguage(text: String): String? {
         if (text.isBlank()) return null
-        // Devanagari script -> Hindi
         if (text.any { it in '\u0900'..'\u097F' }) return "hi_IN"
 
         val words = text.lowercase()
-            .split(Regex("""\s+"""))
-            .map { it.replace(Regex("""[^a-z]"""), "") }
+            .split(whitespaceRegex)
+            .map { it.replace(nonAzRegex, "") }
             .filter { it.length >= 2 }
             .takeLast(6)
         if (words.isEmpty()) return null
@@ -225,39 +406,111 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
             "batao", "suno", "dekho", "accha", "bahut", "badiya", "shukriya", "namaste",
             "kai", "kathe", "jaano", "aayo", "choro", "chori", "bhaya", "bhiya", "dikra", "tharo", "maro"
         )
-        val spanishMarkers = setOf(
-            "hola", "gracias", "buenos", "buenas", "dias", "noches", "como", "estas",
-            "muy", "por", "favor", "amigo", "amiga", "feliz", "manana", "hoy", "adios", "quiero"
-        )
-        val frenchMarkers = setOf(
-            "bonjour", "bonsoir", "salut", "merci", "beaucoup", "comment", "allez",
-            "vous", "oui", "tres", "demain", "aujourd", "bientot", "revoir", "genial"
-        )
 
         var hingScore = 0
-        var esScore = 0
-        var frScore = 0
         for (w in words) {
             if (hinglishMarkers.contains(w)) hingScore++
-            if (spanishMarkers.contains(w)) esScore++
-            if (frenchMarkers.contains(w)) frScore++
         }
+        return if (hingScore > 0) "hinglish" else null
+    }
 
-        return when {
-            hingScore > 0 && hingScore >= esScore && hingScore >= frScore -> "hinglish"
-            esScore > 0 && esScore >= frScore -> "es_ES"
-            frScore > 0 -> "fr_FR"
-            else -> null
+    fun transliterateRomanToHindi(input: String): String {
+        val clean = input.trim().lowercase()
+        if (clean.isEmpty() || !clean.all { it in 'a'..'z' }) return input
+        hinglishToHindiMap[clean]?.let { return it }
+
+        val sb = StringBuilder()
+        var i = 0
+        var prevWasConsonant = false
+
+        val multiConsonants = listOf(
+            "ksh" to "क्ष", "gy" to "ज्ञ", "sh" to "श", "chh" to "छ", "ch" to "च",
+            "kh" to "ख", "gh" to "घ", "jh" to "झ", "th" to "थ", "dh" to "ध",
+            "ph" to "फ", "bh" to "भ"
+        )
+        val singleConsonants = mapOf(
+            'k' to "क", 'g' to "ग", 'c' to "च", 'j' to "ज", 't' to "त", 'd' to "द",
+            'n' to "न", 'p' to "प", 'f' to "फ", 'b' to "ब", 'm' to "म", 'y' to "य",
+            'r' to "र", 'l' to "ल", 'v' to "व", 'w' to "व", 's' to "स", 'h' to "ह",
+            'z' to "ज़", 'q' to "क", 'x' to "क्स"
+        )
+        val multiVowelsInd = listOf("aa" to "आ", "ai" to "ऐ", "au" to "औ", "ee" to "ई", "oo" to "ऊ", "ri" to "ऋ")
+        val singleVowelsInd = mapOf('a' to "अ", 'i' to "इ", 'u' to "उ", 'e' to "ए", 'o' to "ओ")
+        val multiMatras = listOf("aa" to "ा", "ai" to "ै", "au" to "ौ", "ee" to "ी", "oo" to "ू", "ri" to "ृ")
+        val singleMatras = mapOf('i' to "ि", 'u' to "ु", 'e' to "े", 'o' to "ो")
+
+        while (i < clean.length) {
+            val rest = clean.substring(i)
+
+            // 1. Check multi-char vowel
+            val mvMatch = if (prevWasConsonant) multiMatras.firstOrNull { rest.startsWith(it.first) }
+            else multiVowelsInd.firstOrNull { rest.startsWith(it.first) }
+            if (mvMatch != null) {
+                sb.append(mvMatch.second)
+                i += mvMatch.first.length
+                prevWasConsonant = false
+                continue
+            }
+
+            // 2. Check single vowel
+            val ch = clean[i]
+            if (ch in "aeiou") {
+                if (prevWasConsonant) {
+                    if (ch == 'a') {
+                        // Trailing 'a' after consonant in 3+ letter words usually represents 'ा' (e.g. mera, lajarya)
+                        if (i == clean.length - 1 && clean.length >= 3) {
+                            sb.append("ा")
+                        }
+                    } else {
+                        sb.append(singleMatras[ch] ?: "")
+                    }
+                } else {
+                    sb.append(singleVowelsInd[ch] ?: "")
+                }
+                i++
+                prevWasConsonant = false
+                continue
+            }
+
+            // 3. Check multi-char consonant
+            val mcMatch = multiConsonants.firstOrNull { rest.startsWith(it.first) }
+            if (mcMatch != null) {
+                if (prevWasConsonant) sb.append("्")
+                sb.append(mcMatch.second)
+                i += mcMatch.first.length
+                prevWasConsonant = true
+                continue
+            }
+
+            // 4. Single consonant
+            val sc = singleConsonants[ch]
+            if (sc != null) {
+                if (prevWasConsonant) sb.append("्")
+                sb.append(sc)
+                i++
+                prevWasConsonant = true
+                continue
+            }
+
+            i++
+            prevWasConsonant = false
         }
+        return sb.toString()
     }
 
     fun activeVocabulary(overrideLanguage: String? = null): List<String> {
         val cfg = prefs.getConfig()
         val lang = overrideLanguage ?: cfg.activeLanguage
+        val version = prefs.vocabVersion
+        if (cachedVocabLang == lang && cachedVocabVersion == version && cachedVocab.isNotEmpty()) {
+            return cachedVocab
+        }
         val combined = LinkedHashSet<String>()
         combined.addAll(prefs.getCustomDictionary())
         when (lang) {
             "hinglish" -> {
+                combined.addAll(hindiWords)
+                combined.addAll(hinglishToHindiMap.values)
                 combined.addAll(hinglishAndRegionalWords)
                 combined.addAll(englishWords)
             }
@@ -267,31 +520,32 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
                 combined.addAll(hinglishAndRegionalWords)
                 combined.addAll(englishWords)
             }
-            "es_ES" -> {
-                combined.addAll(spanishWords)
-                combined.addAll(englishWords)
-            }
-            "fr_FR" -> {
-                combined.addAll(frenchWords)
-                combined.addAll(englishWords)
-            }
             else -> {
                 combined.addAll(englishWords)
                 combined.addAll(hinglishAndRegionalWords)
             }
         }
-        return combined.toList()
+        val list = combined.toList()
+        cachedVocabLang = lang
+        cachedVocabVersion = version
+        cachedVocab = list
+        cachedVocabLowerSet = list.mapTo(HashSet(list.size * 2)) { it.lowercase() }
+        return list
     }
 
     fun getSuggestions(textBeforeCursor: String): SuggestionResult {
         val cfg = prefs.getConfig()
         val shortcuts = prefs.getShortcuts()
-        val detectedLang = if (cfg.autoDetectLanguage) detectLanguage(textBeforeCursor) else null
-        val effectiveLang = detectedLang ?: cfg.activeLanguage
+        // Respect explicit Hinglish/Hindi mode; only auto-detect when in English mode
+        val detectedLang = if (cfg.autoDetectLanguage && cfg.activeLanguage == "en_IN") detectLanguage(textBeforeCursor) else null
+        val effectiveLang = if (cfg.activeLanguage == "hinglish" || cfg.activeLanguage == "hi_IN") {
+            cfg.activeLanguage
+        } else {
+            detectedLang ?: cfg.activeLanguage
+        }
 
-        // Built-in dynamic date/time shortcuts
         val trimmedEnd = textBeforeCursor.trimEnd()
-        val lastToken = Regex("""([^\s]+)$""").find(textBeforeCursor)?.value ?: ""
+        val lastToken = lastTokenRegex.find(textBeforeCursor)?.value ?: ""
 
         if (lastToken == "/date") {
             val today = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
@@ -310,33 +564,26 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
             return SuggestionResult(words = listOf(expanded), shortcutExpansion = expanded, detectedLanguage = detectedLang)
         }
 
-        // Check if user just typed space -> Smart Next-word prediction (User History + Previous-word Bigrams + Detected Language)
+        // Next-word prediction after Space
         if (textBeforeCursor.endsWith(" ")) {
             if (!cfg.nextWordPredictionEnabled) return SuggestionResult(emptyList(), detectedLanguage = detectedLang)
-            val prevWord = Regex("""([a-zA-Z\u0900-\u097F]+)\s+$""").find(textBeforeCursor)?.groupValues?.getOrNull(1)?.lowercase()
+            val prevWord = prevWordAfterSpaceRegex.find(textBeforeCursor)?.groupValues?.getOrNull(1)?.lowercase()
             if (prevWord == null) {
                 val starter = when (effectiveLang) {
-                    "hinglish" -> listOf("Kya", "Haan", "Kaise", "Aaj")
-                    "es_ES" -> listOf("Hola", "Si", "Gracias", "Como")
-                    "fr_FR" -> listOf("Bonjour", "Oui", "Merci", "Salut")
+                    "hinglish", "hi_IN" -> listOf("क्या", "हाँ", "कैसे", "आज")
                     else -> listOf("I", "Hi", "Yes", "Thanks")
                 }
                 return SuggestionResult(starter, detectedLanguage = detectedLang)
             }
 
             val combinedNext = LinkedHashSet<String>()
-            // 1. User typing history bigrams first
             combinedNext.addAll(prefs.getLearnedNextWords(prevWord))
-            // 2. Built-in bigrams
             nextWordBigrams[prevWord]?.let { combinedNext.addAll(it) }
-            // 3. Top personal frequent words + language defaults
             if (combinedNext.size < 4) {
                 val personalTop = prefs.getWordFrequencies().entries.sortedByDescending { it.value }.map { it.key }.take(3)
                 combinedNext.addAll(personalTop)
                 val defaults = when (effectiveLang) {
-                    "hinglish" -> listOf("hai", "ho", "raha", "bhai")
-                    "es_ES" -> listOf("que", "muy", "bien", "gracias")
-                    "fr_FR" -> listOf("est", "bien", "merci", "tres")
+                    "hinglish", "hi_IN" -> listOf("है", "हो", "रहा", "भाई")
                     else -> listOf("and", "the", "to", "for")
                 }
                 combinedNext.addAll(defaults)
@@ -346,7 +593,7 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
         }
 
         // Composing current word (Latin or Hindi Devanagari)
-        val wordMatch = Regex("""([a-zA-Z'\u0900-\u097F]+)$""").find(textBeforeCursor)
+        val wordMatch = composingWordRegex.find(textBeforeCursor)
         if (wordMatch == null) {
             return SuggestionResult(emptyList(), detectedLanguage = detectedLang)
         }
@@ -356,17 +603,34 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
         val vocab = activeVocabulary(effectiveLang)
         val freqs = prefs.getWordFrequencies()
 
-        // Previous word before composing word for context-boosted prefix matching
-        val prevWordMatch = Regex("""([a-zA-Z]+)\s+[a-zA-Z']+$""").find(textBeforeCursor)
+        // In Hinglish mode, always put Hindi Devanagari transliteration first!
+        if (cfg.activeLanguage == "hinglish" && lower.all { it in 'a'..'z' }) {
+            val hindiWord = transliterateRomanToHindi(lower)
+            val candidates = LinkedHashSet<String>()
+            candidates.add(hindiWord)
+            hinglishToHindiMap.entries
+                .filter { it.key.startsWith(lower) && it.key != lower }
+                .take(3)
+                .forEach { candidates.add(it.value) }
+            candidates.add(composing)
+            val predictedEmojis = if (cfg.emojiPredictionEnabled) EmojiRepository.predictEmojisForText(trimmedEnd) else emptyList()
+            return SuggestionResult(
+                words = candidates.take(4),
+                autoCorrectReplacement = hindiWord,
+                emojis = predictedEmojis.take(2),
+                detectedLanguage = "hinglish"
+            )
+        }
+
+        val prevWordMatch = prevWordBeforeComposingRegex.find(textBeforeCursor)
         val prevWord = prevWordMatch?.groupValues?.getOrNull(1)?.lowercase()
         val learnedFollowers = if (prevWord != null) prefs.getLearnedNextWords(prevWord).toSet() else emptySet()
         val builtInFollowers = if (prevWord != null) (nextWordBigrams[prevWord]?.toSet() ?: emptySet()) else emptySet()
 
-        // Exact auto-correct candidate (common typos or distance-1)
         var autoCorrect: String? = null
         if (cfg.autoCorrectEnabled) {
             autoCorrect = commonTypos[lower]
-            if (autoCorrect == null && lower.length >= 4 && !vocab.any { it.equals(lower, ignoreCase = true) }) {
+            if (autoCorrect == null && lower.length >= 4 && !cachedVocabLowerSet.contains(lower)) {
                 autoCorrect = findClosestWord(lower, vocab)
             }
         }
@@ -379,7 +643,6 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
             candidates.add(autoCorrect)
         }
 
-        // Prefix matches ranked by: learned history transition > built-in bigram > personal frequency
         val prefixMatches = vocab
             .filter { it.lowercase().startsWith(lower) && !it.equals(lower, ignoreCase = true) }
             .sortedByDescending { w ->
@@ -413,10 +676,17 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
 
     fun getAutoCorrectOnSpace(wordBeforeSpace: String): String? {
         val cfg = prefs.getConfig()
-        if (!cfg.autoCorrectEnabled || wordBeforeSpace.isBlank()) return null
+        if (wordBeforeSpace.isBlank()) return null
 
         val shortcuts = prefs.getShortcuts()
         if (shortcuts.containsKey(wordBeforeSpace)) return shortcuts[wordBeforeSpace]
+
+        // In Hinglish mode, convert typed Roman word directly into Hindi Devanagari!
+        if (cfg.activeLanguage == "hinglish" && wordBeforeSpace.all { it in 'a'..'z' || it in 'A'..'Z' }) {
+            return transliterateRomanToHindi(wordBeforeSpace)
+        }
+
+        if (!cfg.autoCorrectEnabled) return null
 
         val lower = wordBeforeSpace.lowercase()
         if (commonTypos.containsKey(lower)) {

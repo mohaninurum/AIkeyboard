@@ -46,4 +46,5 @@ flutter {
 
 dependencies {
     implementation("com.github.bumptech.glide:glide:4.16.0")
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
 }

@@ -3,6 +3,36 @@ import '../models/keyboard_settings.dart';
 
 const List<KeyboardThemePreset> kThemePresets = [
   KeyboardThemePreset(
+    id: 'default_standard',
+    name: 'Default Standard',
+    bgColor: Color(0xFF1B1C1E),
+    keyColor: Color(0xFF2D2F33),
+    keyTextColor: Color(0xFFF1F3F4),
+    borderColor: Color(0xFF3C4043),
+    glowColor: Color(0xFF8AB4F8),
+  ),
+  KeyboardThemePreset(
+    id: 'neon_wave',
+    name: 'Neon Light Wave',
+    bgColor: Color(0xFF050314),
+    bgGradientEnd: Color(0xFF0E0728),
+    keyColor: Color(0xFF120E2E),
+    keyTextColor: Color(0xFFF8FAFC),
+    borderColor: Color(0xFF2D2363),
+    glowColor: Color(0xFF00F5FF),
+  ),
+  KeyboardThemePreset(
+    id: 'pastel_dream',
+    name: 'Pastel Dream',
+    bgColor: Color(0xFFFAD2EC),
+    bgGradientEnd: Color(0xFFBCE7FF),
+    keyColor: Color(0xFFFFF4FA),
+    keyTextColor: Color(0xFF5B2B6F),
+    borderColor: Color(0xFFF3B7DC),
+    glowColor: Color(0xFFEC4899),
+    isLight: true,
+  ),
+  KeyboardThemePreset(
     id: 'neon_cyan',
     name: 'Neon Cyan',
     bgColor: Color(0xFF020808),

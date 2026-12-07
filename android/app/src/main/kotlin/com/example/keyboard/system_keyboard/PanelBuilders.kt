@@ -51,6 +51,7 @@ interface KeyboardPanelHost {
 
 enum class KeyboardPanelMode {
     ALPHA,
+    HANDWRITING,
     AI,
     EMOJI,
     GIF,
@@ -996,6 +997,8 @@ object PanelBuilders {
         }
         val themeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val presets = listOf(
+            "default_standard" to "Default",
+            "neon_wave" to "Neon Wave",
             "neon_cyan" to "Neon Cyan",
             "neon_green" to "Neon Green",
             "cyberpunk" to "Cyberpunk",

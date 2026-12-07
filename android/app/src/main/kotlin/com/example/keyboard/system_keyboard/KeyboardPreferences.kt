@@ -37,6 +37,22 @@ data class KeyboardConfig(
     val fontStyle: String,
     val customBgImagePath: String,
     val bgImageDimAlpha: Float,
+    val neonWaveEnabled: Boolean,
+    val waveStyle: String,
+    val waveColor1: String,
+    val waveColor2: String,
+    val waveColor3: String,
+    val waveDurationMs: Float,
+    val waveRadiusDp: Float,
+    val waveKeyOpacity: Float,
+    val customWaveEnabled: Boolean,
+    val customWaveStyle: String,
+    val customWaveColor1: String,
+    val customWaveColor2: String,
+    val customWaveColor3: String,
+    val customWaveDurationMs: Float,
+    val customWaveRadiusDp: Float,
+    val customWaveKeyOpacity: Float,
     val sound: String,
     val soundEnabled: Boolean,
     val soundVolume: Float,
@@ -69,16 +85,48 @@ class KeyboardPreferences(private val context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile private var cachedConfig: KeyboardConfig? = null
+    @Volatile private var cachedShortcuts: Map<String, String>? = null
+    @Volatile private var cachedCustomDict: List<String>? = null
+    @Volatile private var cachedWordFreqs: MutableMap<String, Int>? = null
+    @Volatile private var cachedBigramsRoot: JSONObject? = null
+    @Volatile var vocabVersion: Int = 0
+        private set
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        cachedConfig = null
+        when (key) {
+            "shortcuts" -> cachedShortcuts = null
+            "customDictionary" -> {
+                cachedCustomDict = null
+                vocabVersion++
+            }
+            "wordFrequencies" -> cachedWordFreqs = null
+            "learnedBigrams" -> cachedBigramsRoot = null
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
     companion object {
         const val PREFS_NAME = "KeyboardSettings"
         private const val MAX_CLIPBOARD_ITEMS = 40
         private const val MAX_RECENT_EMOJIS = 32
         private const val MAX_RECENT_GIFS = 30
+        val SUPPORTED_LANGUAGES = listOf("en_IN", "hinglish", "hi_IN")
     }
 
     fun getConfig(): KeyboardConfig {
-        return KeyboardConfig(
-            theme = prefs.getString("theme", "neon_cyan") ?: "neon_cyan",
+        cachedConfig?.let { return it }
+        val rawLang = prefs.getString("activeLanguage", "en_IN") ?: "en_IN"
+        val normalizedLang = if (rawLang in SUPPORTED_LANGUAGES) rawLang else "en_IN"
+        val rawEnabled = getStringList("enabledLanguages", SUPPORTED_LANGUAGES)
+            .filter { it in SUPPORTED_LANGUAGES }
+            .ifEmpty { SUPPORTED_LANGUAGES }
+        val cfg = KeyboardConfig(
+            theme = prefs.getString("theme", "default_standard") ?: "default_standard",
             useCustomTheme = prefs.getBoolean("useCustomTheme", false),
             customBgColor = prefs.getString("customBgColor", "#0A0F1E") ?: "#0A0F1E",
             customBgGradientEnd = prefs.getString("customBgGradientEnd", "#1C1033") ?: "#1C1033",
@@ -95,18 +143,31 @@ class KeyboardPreferences(private val context: Context) {
             fontStyle = prefs.getString("fontStyle", "sans") ?: "sans",
             customBgImagePath = prefs.getString("customBgImagePath", "") ?: "",
             bgImageDimAlpha = prefs.getFloat("bgImageDimAlpha", 0.55f),
+            neonWaveEnabled = prefs.getBoolean("neonWaveEnabled", false),
+            waveStyle = prefs.getString("waveStyle", "radial") ?: "radial",
+            waveColor1 = prefs.getString("waveColor1", "#00F5FF") ?: "#00F5FF",
+            waveColor2 = prefs.getString("waveColor2", "#7B61FF") ?: "#7B61FF",
+            waveColor3 = prefs.getString("waveColor3", "#FF2CF5") ?: "#FF2CF5",
+            waveDurationMs = prefs.getFloat("waveDurationMs", 800f),
+            waveRadiusDp = prefs.getFloat("waveRadiusDp", 145f),
+            waveKeyOpacity = prefs.getFloat("waveKeyOpacity", 0.72f),
+            customWaveEnabled = prefs.getBoolean("customWaveEnabled", false),
+            customWaveStyle = prefs.getString("customWaveStyle", "radial") ?: "radial",
+            customWaveColor1 = prefs.getString("customWaveColor1", "#00E5FF") ?: "#00E5FF",
+            customWaveColor2 = prefs.getString("customWaveColor2", "#7B61FF") ?: "#7B61FF",
+            customWaveColor3 = prefs.getString("customWaveColor3", "#FF2CF5") ?: "#FF2CF5",
+            customWaveDurationMs = prefs.getFloat("customWaveDurationMs", 750f),
+            customWaveRadiusDp = prefs.getFloat("customWaveRadiusDp", 140f),
+            customWaveKeyOpacity = prefs.getFloat("customWaveKeyOpacity", 0.78f),
             sound = prefs.getString("sound", "default") ?: "default",
             soundEnabled = prefs.getBoolean("soundEnabled", true),
             soundVolume = prefs.getFloat("soundVolume", 1.0f),
             hapticEnabled = prefs.getBoolean("hapticEnabled", true),
             hapticStrength = prefs.getInt("hapticStrength", 2),
             showNumberRow = prefs.getBoolean("showNumberRow", true),
-            activeLanguage = prefs.getString("activeLanguage", "en_IN") ?: "en_IN",
+            activeLanguage = normalizedLang,
             autoDetectLanguage = prefs.getBoolean("autoDetectLanguage", true),
-            enabledLanguages = getStringList(
-                "enabledLanguages",
-                listOf("en_IN", "en_US", "hinglish", "hi_IN", "es_ES", "fr_FR")
-            ),
+            enabledLanguages = rawEnabled,
             autoCorrectEnabled = prefs.getBoolean("autoCorrectEnabled", true),
             autoCapsEnabled = prefs.getBoolean("autoCapsEnabled", true),
             nextWordPredictionEnabled = prefs.getBoolean("nextWordPredictionEnabled", true),
@@ -124,6 +185,8 @@ class KeyboardPreferences(private val context: Context) {
             clipboardCaptureEnabled = prefs.getBoolean("clipboardCaptureEnabled", true),
             learnFromTyping = prefs.getBoolean("learnFromTyping", true)
         )
+        cachedConfig = cfg
+        return cfg
     }
 
     fun toMap(): Map<String, Any> {
@@ -146,6 +209,22 @@ class KeyboardPreferences(private val context: Context) {
             "fontStyle" to c.fontStyle,
             "customBgImagePath" to c.customBgImagePath,
             "bgImageDimAlpha" to c.bgImageDimAlpha.toDouble(),
+            "neonWaveEnabled" to c.neonWaveEnabled,
+            "waveStyle" to c.waveStyle,
+            "waveColor1" to c.waveColor1,
+            "waveColor2" to c.waveColor2,
+            "waveColor3" to c.waveColor3,
+            "waveDurationMs" to c.waveDurationMs.toDouble(),
+            "waveRadiusDp" to c.waveRadiusDp.toDouble(),
+            "waveKeyOpacity" to c.waveKeyOpacity.toDouble(),
+            "customWaveEnabled" to c.customWaveEnabled,
+            "customWaveStyle" to c.customWaveStyle,
+            "customWaveColor1" to c.customWaveColor1,
+            "customWaveColor2" to c.customWaveColor2,
+            "customWaveColor3" to c.customWaveColor3,
+            "customWaveDurationMs" to c.customWaveDurationMs.toDouble(),
+            "customWaveRadiusDp" to c.customWaveRadiusDp.toDouble(),
+            "customWaveKeyOpacity" to c.customWaveKeyOpacity.toDouble(),
             "sound" to c.sound,
             "soundEnabled" to c.soundEnabled,
             "soundVolume" to c.soundVolume.toDouble(),
@@ -197,7 +276,11 @@ class KeyboardPreferences(private val context: Context) {
     }
 
     fun setTheme(themeName: String) {
-        prefs.edit().putString("theme", themeName).putBoolean("useCustomTheme", false).apply()
+        prefs.edit()
+            .putString("theme", themeName)
+            .putBoolean("useCustomTheme", false)
+            .putBoolean("neonWaveEnabled", themeName == "neon_wave")
+            .apply()
     }
 
     fun setBoolean(key: String, value: Boolean) {
@@ -308,7 +391,12 @@ class KeyboardPreferences(private val context: Context) {
     fun getGifUsageCounts(): Map<String, Int> = getIntMap("gifUsageCounts")
 
     // --- Custom Dictionary & Learned Word Frequencies ---
-    fun getCustomDictionary(): List<String> = getStringList("customDictionary", emptyList())
+    fun getCustomDictionary(): List<String> {
+        cachedCustomDict?.let { return it }
+        val list = getStringList("customDictionary", emptyList())
+        cachedCustomDict = list
+        return list
+    }
 
     fun addCustomWord(word: String) {
         val clean = word.trim()
@@ -316,30 +404,52 @@ class KeyboardPreferences(private val context: Context) {
         val list = getCustomDictionary().toMutableList()
         if (!list.any { it.equals(clean, ignoreCase = true) }) {
             list.add(0, clean)
+            cachedCustomDict = list
+            vocabVersion++
             saveStringList("customDictionary", list)
         }
     }
 
     fun removeCustomWord(word: String) {
         val list = getCustomDictionary().filterNot { it.equals(word, ignoreCase = true) }
+        cachedCustomDict = list
+        vocabVersion++
         saveStringList("customDictionary", list)
     }
 
-    fun getWordFrequencies(): Map<String, Int> = getIntMap("wordFrequencies")
+    fun getWordFrequencies(): Map<String, Int> {
+        cachedWordFreqs?.let { return it }
+        val map = getIntMap("wordFrequencies").toMutableMap()
+        cachedWordFreqs = map
+        return map
+    }
 
     fun incrementWordFrequency(word: String) {
         val cfg = getConfig()
         if (cfg.incognitoMode || !cfg.learnFromTyping) return
         val clean = word.trim().lowercase()
         if (clean.length < 2 || clean.length > 24) return
-        val map = getWordFrequencies().toMutableMap()
+        val map = (cachedWordFreqs ?: getIntMap("wordFrequencies").toMutableMap())
         map[clean] = (map[clean] ?: 0) + 1
         if (map.size > 400) {
-            val trimmed = map.entries.sortedByDescending { it.value }.take(300).associate { it.key to it.value }
+            val trimmed = map.entries.sortedByDescending { it.value }.take(300).associate { it.key to it.value }.toMutableMap()
+            cachedWordFreqs = trimmed
             saveIntMap("wordFrequencies", trimmed)
         } else {
+            cachedWordFreqs = map
             saveIntMap("wordFrequencies", map)
         }
+    }
+
+    private fun getOrLoadBigramsRoot(): JSONObject {
+        cachedBigramsRoot?.let { return it }
+        val root = try {
+            JSONObject(prefs.getString("learnedBigrams", "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        cachedBigramsRoot = root
+        return root
     }
 
     fun recordWordTransition(prevWord: String, nextWord: String) {
@@ -349,15 +459,10 @@ class KeyboardPreferences(private val context: Context) {
         val next = nextWord.trim().lowercase()
         if (prev.length < 2 || next.length < 2 || prev.length > 24 || next.length > 24) return
 
-        val root = try {
-            JSONObject(prefs.getString("learnedBigrams", "{}") ?: "{}")
-        } catch (_: Exception) {
-            JSONObject()
-        }
+        val root = getOrLoadBigramsRoot()
         val inner = root.optJSONObject(prev) ?: JSONObject()
         inner.put(next, inner.optInt(next, 0) + 1)
 
-        // Keep top 6 followers per previous word
         if (inner.length() > 8) {
             val top = mutableListOf<Pair<String, Int>>()
             val ks = inner.keys()
@@ -372,7 +477,6 @@ class KeyboardPreferences(private val context: Context) {
             root.put(prev, inner)
         }
 
-        // Cap total tracked previous words at 200
         if (root.length() > 220) {
             val keysToRemove = mutableListOf<String>()
             val ks = root.keys()
@@ -391,7 +495,7 @@ class KeyboardPreferences(private val context: Context) {
         val prev = prevWord.trim().lowercase()
         if (prev.isEmpty()) return emptyList()
         return try {
-            val root = JSONObject(prefs.getString("learnedBigrams", "{}") ?: "{}")
+            val root = getOrLoadBigramsRoot()
             val inner = root.optJSONObject(prev) ?: return emptyList()
             val list = mutableListOf<Pair<String, Int>>()
             val ks = inner.keys()
@@ -407,9 +511,10 @@ class KeyboardPreferences(private val context: Context) {
 
     // --- Quick Shortcuts ---
     fun getShortcuts(): Map<String, String> {
+        cachedShortcuts?.let { return it }
         val raw = prefs.getString("shortcuts", null)
-        if (raw == null) {
-            return mapOf(
+        val result = if (raw == null) {
+            mapOf(
                 "/gm" to "Good morning! Have a wonderful day ☀️",
                 "/gn" to "Good night! Sweet dreams 🌙✨",
                 "/omw" to "On my way! Be there soon 🚗",
@@ -418,22 +523,26 @@ class KeyboardPreferences(private val context: Context) {
                 "/addr" to "Let me share my location shortly.",
                 "/mail" to "Best regards,\nSent via AIKeyboard"
             )
-        }
-        return try {
-            val obj = JSONObject(raw)
-            val result = linkedMapOf<String, String>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                result[k] = obj.optString(k)
+        } else {
+            try {
+                val obj = JSONObject(raw)
+                val map = linkedMapOf<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = obj.optString(k)
+                }
+                map
+            } catch (_: Exception) {
+                emptyMap()
             }
-            result
-        } catch (_: Exception) {
-            emptyMap()
         }
+        cachedShortcuts = result
+        return result
     }
 
     fun saveShortcuts(shortcuts: Map<String, String>) {
+        cachedShortcuts = shortcuts
         val obj = JSONObject()
         shortcuts.forEach { (k, v) -> obj.put(k, v) }
         prefs.edit().putString("shortcuts", obj.toString()).apply()
@@ -567,6 +676,8 @@ class KeyboardPreferences(private val context: Context) {
 
     // --- Privacy Data Wipe ---
     fun clearAllUserData() {
+        cachedWordFreqs = null
+        cachedBigramsRoot = null
         prefs.edit()
             .remove("clipboardHistory")
             .remove("recentEmojis")

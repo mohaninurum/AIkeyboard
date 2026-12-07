@@ -12,9 +12,12 @@ void main() {
     expect(find.text('Welcome to AIKeyboard'), findsOneWidget);
     expect(find.text('Step 1: Enable Keyboard'), findsOneWidget);
     expect(find.text('Step 2: Select Keyboard'), findsOneWidget);
-    expect(find.text('AI Smart Studio'), findsOneWidget);
-    expect(find.text('GIFs & Memes'), findsOneWidget);
     expect(find.text('Themes & Layout'), findsOneWidget);
+    expect(find.text('Sounds & Haptics'), findsOneWidget);
+    expect(find.byTooltip('AI Smart Studio'), findsNothing);
+    expect(find.byTooltip('Privacy Controls'), findsOneWidget);
+    expect(find.byTooltip('Themes & Layout'), findsOneWidget);
+    expect(find.byTooltip('Sounds & Haptics'), findsOneWidget);
   });
 
   test('AiService offline grammar fix and sensitive data guard', () async {
@@ -50,12 +53,22 @@ void main() {
   test('KeyboardSettings round-trip serialization', () {
     const original = KeyboardSettings(
       theme: 'cyberpunk',
+      waveStyle: 'rainbow',
+      neonWaveEnabled: true,
+      customWaveEnabled: true,
+      customWaveStyle: 'cross',
+      customWaveColor1: '#39FF14',
       keyboardHeightDp: 350.0,
       incognitoMode: true,
       swipeTypingEnabled: false,
     );
     final restored = KeyboardSettings.fromMap(original.toMap());
     expect(restored.theme, 'cyberpunk');
+    expect(restored.waveStyle, 'rainbow');
+    expect(restored.neonWaveEnabled, isTrue);
+    expect(restored.customWaveEnabled, isTrue);
+    expect(restored.customWaveStyle, 'cross');
+    expect(restored.customWaveColor1, '#39FF14');
     expect(restored.keyboardHeightDp, 350.0);
     expect(restored.incognitoMode, isTrue);
     expect(restored.swipeTypingEnabled, isFalse);

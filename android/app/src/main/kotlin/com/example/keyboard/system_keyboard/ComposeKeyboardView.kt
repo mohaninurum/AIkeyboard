@@ -3,10 +3,13 @@ package com.example.keyboard.system_keyboard
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioAttributes
@@ -14,9 +17,11 @@ import android.media.SoundPool
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -24,13 +29,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.animation.AccelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.PopupWindow
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -38,7 +41,7 @@ import kotlin.math.hypot
 class ComposeKeyboardView(
     context: Context,
     private val keyPressListener: (String) -> Unit
-) : FrameLayout(context), KeyboardPanelHost {
+) : FrameLayout(context), HandwritingHost {
 
     override val prefs = KeyboardPreferences(context)
     override val gifRepository = GifRepository(context, prefs)
@@ -59,10 +62,25 @@ class ComposeKeyboardView(
 
     private val swipeOverlay = SwipeOverlayView(context).apply {
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        isClickable = false
+        isFocusable = false
+    }
+
+    private val neonWaveOverlay = NeonWaveOverlayView(context).apply {
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        isClickable = false
+        isFocusable = false
     }
 
     private val buttons = mutableListOf<Button>()
     private val alphaKeyBounds = mutableMapOf<String, RectF>()
+    private val keyCenters = mutableMapOf<Button, PointF>()
+    private var cachedPreviewBg: android.graphics.drawable.Drawable? = null
+    private var cachedNormalState: android.graphics.drawable.Drawable.ConstantState? = null
+    private var cachedPressedState: android.graphics.drawable.Drawable.ConstantState? = null
+    private var cachedSpecialNormalState: android.graphics.drawable.Drawable.ConstantState? = null
+    private var cachedSpecialPressedState: android.graphics.drawable.Drawable.ConstantState? = null
+    private var lastSuggestionSignature: String? = null
     private var keysContainer: LinearLayout? = null
 
     private val repeatHandler = Handler(Looper.getMainLooper())
@@ -72,6 +90,15 @@ class ComposeKeyboardView(
     private var symbolPage = 0
     private var isCaps = false
     private var currentPanel = KeyboardPanelMode.ALPHA
+
+    enum class InputFieldType {
+        NORMAL, NUMBER, PHONE, DATETIME, EMAIL, URL, PASSWORD
+    }
+
+    var inputFieldType: InputFieldType = InputFieldType.NORMAL
+        private set
+    private var imeActionType: Int = EditorInfo.IME_ACTION_UNSPECIFIED
+    private var forceAlphaOverride = false
 
     private var topContainer: FrameLayout? = null
     private var toolbarLayoutContainer: LinearLayout? = null
@@ -91,12 +118,43 @@ class ComposeKeyboardView(
     private val gifState = PanelBuilders.GifPanelState()
     private val clipboardState = PanelBuilders.ClipboardPanelState()
     private val funState = PanelBuilders.FunPanelState()
+    private val handwritingState = HandwritingPanelBuilder.HandwritingPanelState()
+    override val handwritingManager = HandwritingRecognizerManager()
 
     private var soundPool: SoundPool? = null
     private val soundMap = mutableMapOf<String, Int>()
-    private var keyPreviewPopup: PopupWindow? = null
-    private var keyPreviewText: TextView? = null
+    private val keyPreviewBadge = TextView(context).apply {
+        gravity = Gravity.CENTER
+        textSize = 28f
+        typeface = Typeface.DEFAULT_BOLD
+        isClickable = false
+        isFocusable = false
+        visibility = View.GONE
+    }
+    private val previewRootLoc = IntArray(2)
+    private val previewBtnLoc = IntArray(2)
+    private val hidePreviewRunnable = Runnable { fadeOutKeyPreview() }
     private var bottomInsetPx = 0
+    private val cachedVibrator: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+    private val hasCachedVibrator: Boolean by lazy { cachedVibrator?.hasVibrator() == true }
+    private val vibrationEffects: Array<VibrationEffect?> by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            arrayOf(
+                VibrationEffect.createOneShot(8L, VibrationEffect.DEFAULT_AMPLITUDE),
+                VibrationEffect.createOneShot(14L, VibrationEffect.DEFAULT_AMPLITUDE),
+                VibrationEffect.createOneShot(25L, VibrationEffect.DEFAULT_AMPLITUDE)
+            )
+        } else {
+            arrayOfNulls(3)
+        }
+    }
 
     // Swipe typing gesture tracking
     private val swipePoints = mutableListOf<PointF>()
@@ -128,17 +186,20 @@ class ComposeKeyboardView(
     private val symbolRowsPage1 = listOf(
         listOf("+", "-", "×", "÷", "=", "/", "_", "€", "£", "₹"),
         listOf("!", "@", "#", "$", "%", "^", "&", "*", "("),
-        listOf("=\\<", ")", "'", "\"", ":", ";", ",", "?", "⌫")
+        listOf("=\\<", ".", ",", "?", "'", "\"", ":", ";", "⌫")
     )
     private val symbolRowsPage2 = listOf(
         listOf("~", "`", "|", "•", "√", "π", "÷", "×", "{", "}"),
         listOf("©", "®", "™", "✓", "[", "]", "<", ">", "\\"),
-        listOf("!#1", "°", "§", "¶", "∆", "—", "…", "¡", "⌫")
+        listOf("123", "°", "§", "¶", "∆", "—", "…", "¡", "⌫")
     )
 
     init {
+        addView(neonWaveOverlay)
         addView(rootColumn)
         addView(swipeOverlay)
+        addView(keyPreviewBadge, LayoutParams(dp(44), dp(52), Gravity.TOP or Gravity.START))
+        keyPreviewBadge.elevation = dp(10).toFloat()
         initSoundPool()
         applyPadding()
 
@@ -184,14 +245,75 @@ class ComposeKeyboardView(
     }
 
     private fun isHindiLayout(): Boolean {
-        return config.activeLanguage == "hi_IN" && !isSymbolMode && !internalSearchActive
+        return inputFieldType == InputFieldType.NORMAL &&
+            config.activeLanguage == "hi_IN" &&
+            !isSymbolMode &&
+            !internalSearchActive
+    }
+
+    private fun isNumericPadLayout(): Boolean {
+        return (inputFieldType == InputFieldType.NUMBER ||
+            inputFieldType == InputFieldType.PHONE ||
+            inputFieldType == InputFieldType.DATETIME) &&
+            !forceAlphaOverride &&
+            !isSymbolMode &&
+            !internalSearchActive
+    }
+
+    fun updateEditorInfo(info: EditorInfo?) {
+        val rawType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
+        val inputClass = rawType and InputType.TYPE_MASK_CLASS
+        val variation = rawType and InputType.TYPE_MASK_VARIATION
+        val hintLower = (info?.hintText?.toString() ?: "").lowercase()
+        val labelLower = (info?.label?.toString() ?: "").lowercase()
+
+        val nextFieldType = when {
+            inputClass == InputType.TYPE_CLASS_PHONE -> InputFieldType.PHONE
+            inputClass == InputType.TYPE_CLASS_DATETIME -> InputFieldType.DATETIME
+            inputClass == InputType.TYPE_CLASS_NUMBER -> InputFieldType.NUMBER
+            PrivacyGuard.isPasswordOrSensitiveField(info) -> InputFieldType.PASSWORD
+            inputClass == InputType.TYPE_CLASS_TEXT &&
+                (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                    hintLower.contains("email") ||
+                    hintLower.contains("e-mail") ||
+                    labelLower.contains("email")) -> InputFieldType.EMAIL
+            inputClass == InputType.TYPE_CLASS_TEXT &&
+                (variation == InputType.TYPE_TEXT_VARIATION_URI ||
+                    hintLower.contains("website") ||
+                    hintLower.contains("url")) -> InputFieldType.URL
+            else -> InputFieldType.NORMAL
+        }
+        val nextImeAction = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        val latestConfig = prefs.getConfig()
+
+        if (nextFieldType == inputFieldType &&
+            nextImeAction == imeActionType &&
+            latestConfig == config &&
+            (currentPanel == KeyboardPanelMode.ALPHA || (currentPanel == KeyboardPanelMode.HANDWRITING && nextFieldType != InputFieldType.PASSWORD)) &&
+            !isSymbolMode &&
+            !forceAlphaOverride &&
+            buttons.isNotEmpty()
+        ) {
+            return
+        }
+
+        inputFieldType = nextFieldType
+        imeActionType = nextImeAction
+        forceAlphaOverride = false
+        isSymbolMode = false
+        symbolPage = 0
+        if (currentPanel != KeyboardPanelMode.HANDWRITING || nextFieldType != InputFieldType.NORMAL) {
+            currentPanel = KeyboardPanelMode.ALPHA
+        }
+        buildLayout()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val baseHeight = config.keyboardHeightDp.coerceIn(260f, 410f)
         val desiredHeightDp = when {
             currentPanel != KeyboardPanelMode.ALPHA || internalSearchActive -> (baseHeight + 36f).coerceIn(310f, 440f)
-            isHindiLayout() -> (baseHeight + 28f).coerceIn(300f, 440f)
+            isHindiLayout() -> (baseHeight + 46f).coerceIn(340f, 460f)
             else -> baseHeight
         }
         val heightPx = TypedValue.applyDimension(
@@ -228,14 +350,21 @@ class ComposeKeyboardView(
     }
 
     fun updateRichSuggestions(result: SuggestionResult, conversationGifs: List<GifItem> = emptyList()) {
-        if (internalSearchActive || currentPanel != KeyboardPanelMode.ALPHA) return
+        if (internalSearchActive || (currentPanel != KeyboardPanelMode.ALPHA && currentPanel != KeyboardPanelMode.HANDWRITING)) return
 
         val hasContent = result.words.isNotEmpty() || result.emojis.isNotEmpty() || conversationGifs.isNotEmpty()
         if (!hasContent) {
+            lastSuggestionSignature = null
             suggestionScroll?.visibility = GONE
             toolbarLayoutContainer?.visibility = VISIBLE
             return
         }
+
+        val sig = "${result.words}|${result.autoCorrectReplacement}|${result.emojis}|${result.detectedLanguage}|${conversationGifs.size}"
+        if (sig == lastSuggestionSignature && suggestionScroll?.visibility == VISIBLE) {
+            return
+        }
+        lastSuggestionSignature = sig
 
         toolbarLayoutContainer?.visibility = GONE
         suggestionScroll?.visibility = VISIBLE
@@ -359,21 +488,72 @@ class ComposeKeyboardView(
         }
     }
 
+    private fun refreshCachedDrawables() {
+        val density = resources.displayMetrics.density
+        cachedPreviewBg = KeyboardThemeRenderer.createKeyPreviewDrawable(density, config, theme)
+        cachedNormalState = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = false).constantState
+        cachedPressedState = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true, isSpecialKey = false).constantState
+        cachedSpecialNormalState = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = true).constantState
+        cachedSpecialPressedState = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true, isSpecialKey = true).constantState
+    }
+
+    private fun configureActiveWave() {
+        if (config.useCustomTheme) {
+            neonWaveOverlay.configure(
+                color1Hex = config.customWaveColor1,
+                color2Hex = config.customWaveColor2,
+                color3Hex = config.customWaveColor3,
+                waveStyle = config.customWaveStyle,
+                duration = config.customWaveDurationMs,
+                radiusDp = config.customWaveRadiusDp,
+                cornerRadiusPx = config.keyCornerRadiusDp * resources.displayMetrics.density
+            )
+        } else {
+            neonWaveOverlay.configure(
+                color1Hex = config.waveColor1,
+                color2Hex = config.waveColor2,
+                color3Hex = config.waveColor3,
+                waveStyle = config.waveStyle,
+                duration = config.waveDurationMs,
+                radiusDp = config.waveRadiusDp,
+                cornerRadiusPx = config.keyCornerRadiusDp * resources.displayMetrics.density
+            )
+        }
+    }
+
     fun updateTheme() {
         config = prefs.getConfig()
         theme = KeyboardThemeRenderer.resolve(config)
         background = KeyboardThemeRenderer.buildKeyboardBackground(context, config, theme)
         swipeOverlay.setGlowColor(theme.glowColor)
+        configureActiveWave()
+        refreshCachedDrawables()
 
-        val density = resources.displayMetrics.density
         for (btn in buttons) {
             val txt = btn.text.toString()
             val special = isSpecialKeyLabel(txt)
-            btn.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = special)
-            btn.setTextColor(theme.keyText)
+            btn.background = obtainKeyDrawable(isPressed = false, isSpecialKey = special)
+            btn.setTextColor(
+                when {
+                    isHindiLayout() && txt == "व्यं" -> theme.glowColor
+                    txt == "@" -> theme.glowColor
+                    else -> theme.keyText
+                }
+            )
             btn.typeface = KeyboardThemeRenderer.resolveTypeface(config.fontStyle)
         }
         updateCapsUI()
+    }
+
+    private fun obtainKeyDrawable(isPressed: Boolean, isSpecialKey: Boolean): android.graphics.drawable.Drawable {
+        val state = when {
+            isSpecialKey && isPressed -> cachedSpecialPressedState
+            isSpecialKey -> cachedSpecialNormalState
+            isPressed -> cachedPressedState
+            else -> cachedNormalState
+        }
+        return state?.newDrawable()?.mutate()
+            ?: KeyboardThemeRenderer.createKeyDrawable(resources.displayMetrics.density, config, theme, isPressed, isSpecialKey)
     }
 
     private fun buildLayout() {
@@ -381,16 +561,19 @@ class ComposeKeyboardView(
         theme = KeyboardThemeRenderer.resolve(config)
         background = KeyboardThemeRenderer.buildKeyboardBackground(context, config, theme)
         swipeOverlay.setGlowColor(theme.glowColor)
+        configureActiveWave()
+        refreshCachedDrawables()
+        lastSuggestionSignature = null
 
         rootColumn.removeAllViews()
         buttons.clear()
         alphaKeyBounds.clear()
+        keyCenters.clear()
 
         // --- TOP BAR (Toolbar + Suggestions or Internal Search Bar) ---
         if (internalSearchActive) {
             rootColumn.addView(buildInternalSearchBar())
             buildAlphaKeys(rootColumn)
-            updateTheme()
             return
         }
 
@@ -424,7 +607,7 @@ class ComposeKeyboardView(
 
         val toolbarEntries = listOf(
             "⌨" to KeyboardPanelMode.ALPHA,
-            "✨" to KeyboardPanelMode.AI,
+            "✍" to KeyboardPanelMode.HANDWRITING,
             "🙂" to KeyboardPanelMode.EMOJI,
             "GIF" to KeyboardPanelMode.GIF,
             "🎭" to KeyboardPanelMode.STICKERS,
@@ -437,7 +620,7 @@ class ComposeKeyboardView(
             val active = currentPanel == mode
             val btn = Button(context).apply {
                 text = icon
-                textSize = if (icon == "GIF") 13f else 17f
+                textSize = if (icon == "GIF") 12.5f else 16f
                 typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (active) theme.glowColor else theme.mutedText)
                 background = if (active) {
@@ -455,13 +638,12 @@ class ComposeKeyboardView(
                 }
                 setOnClickListener {
                     performTapFeedback(it)
-                    if (mode == KeyboardPanelMode.AI && currentPanel != KeyboardPanelMode.AI) {
-                        currentPanel = mode
-                        PanelBuilders.triggerAiRun(context, this@ComposeKeyboardView, aiState)
-                    } else {
-                        currentPanel = mode
-                        buildLayout()
+                    if (currentPanel == KeyboardPanelMode.HANDWRITING && mode != KeyboardPanelMode.HANDWRITING && handwritingState.hasPendingComposing) {
+                        handwritingState.hasPendingComposing = false
+                        (context as? KeyboardService)?.finalizeHandwritingComposing(addSpace = false)
                     }
+                    currentPanel = mode
+                    buildLayout()
                 }
             }
             toolbarLayoutContainer?.addView(btn)
@@ -488,6 +670,7 @@ class ComposeKeyboardView(
 
         when (currentPanel) {
             KeyboardPanelMode.ALPHA -> buildAlphaKeys(rootColumn)
+            KeyboardPanelMode.HANDWRITING -> rootColumn.addView(HandwritingPanelBuilder.buildPanel(context, this, handwritingState))
             KeyboardPanelMode.AI -> rootColumn.addView(PanelBuilders.buildAiPanel(context, this, aiState))
             KeyboardPanelMode.EMOJI -> rootColumn.addView(PanelBuilders.buildEmojiPanel(context, this, emojiState))
             KeyboardPanelMode.GIF -> rootColumn.addView(PanelBuilders.buildGifPanel(context, this, gifState, isStickerMode = false))
@@ -496,8 +679,6 @@ class ComposeKeyboardView(
             KeyboardPanelMode.FUN -> rootColumn.addView(PanelBuilders.buildFunPanel(context, this, funState))
             KeyboardPanelMode.QUICK_SETTINGS -> rootColumn.addView(PanelBuilders.buildQuickSettingsPanel(context, this))
         }
-
-        updateTheme()
     }
 
     private fun buildInternalSearchBar(): View {
@@ -541,20 +722,99 @@ class ComposeKeyboardView(
 
         val keys = mutableListOf<List<String>>()
         val hindiActive = isHindiLayout()
+        val numericPad = isNumericPadLayout()
+
+        val actionLabel = when {
+            internalSearchActive -> "🔍"
+            imeActionType == EditorInfo.IME_ACTION_SEARCH -> "🔍"
+            imeActionType == EditorInfo.IME_ACTION_SEND -> "➤"
+            imeActionType == EditorInfo.IME_ACTION_DONE -> "✓"
+            imeActionType == EditorInfo.IME_ACTION_NEXT -> "⇥"
+            imeActionType == EditorInfo.IME_ACTION_GO -> "➔"
+            else -> "↵"
+        }
+
+        if (numericPad) {
+            val padRows = when (inputFieldType) {
+                InputFieldType.PHONE -> listOf(
+                    listOf("1", "2", "3", "+"),
+                    listOf("4", "5", "6", "-"),
+                    listOf("7", "8", "9", "⌫"),
+                    listOf("*", "0", "#", actionLabel)
+                )
+                InputFieldType.DATETIME -> listOf(
+                    listOf("1", "2", "3", "/"),
+                    listOf("4", "5", "6", ":"),
+                    listOf("7", "8", "9", "⌫"),
+                    listOf("-", "0", ".", actionLabel)
+                )
+                else -> listOf(
+                    listOf("1", "2", "3", "-"),
+                    listOf("4", "5", "6", ","),
+                    listOf("7", "8", "9", "⌫"),
+                    listOf("abc", "0", ".", actionLabel)
+                )
+            }
+            val spacingPx = dp(config.keySpacingDp.toInt().coerceIn(2, 6))
+            val density = resources.displayMetrics.density
+            for (row in padRows) {
+                val rowLayout = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                        setMargins(0, dp(3), 0, dp(3))
+                    }
+                }
+                for ((idx, key) in row.withIndex()) {
+                    val isRightCol = idx == row.lastIndex
+                    val special = isRightCol || key == "abc" || key == "*" || key == "#"
+                    val button = Button(context).apply {
+                        text = key
+                        isAllCaps = false
+                        setTextColor(theme.keyText)
+                        typeface = KeyboardThemeRenderer.resolveTypeface(config.fontStyle)
+                        background = obtainKeyDrawable(isPressed = false, isSpecialKey = special)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (key == "abc") 14f else 22f)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                            setMargins(spacingPx, 0, spacingPx, 0)
+                        }
+                        stateListAnimator = null
+                        setPadding(0, 0, 0, 0)
+                        minWidth = 0
+                        minimumWidth = 0
+                        minHeight = 0
+                        minimumHeight = 0
+                        setOnTouchListener { v, event ->
+                            handleKeyTouch(v as Button, key, event, special, "space")
+                        }
+                    }
+                    buttons.add(button)
+                    rowLayout.addView(button)
+                }
+                container.addView(rowLayout)
+            }
+            parent.addView(container)
+            captureKeyBounds(container)
+            return
+        }
+
         if (config.showNumberRow) {
             keys.add(if (hindiActive && isCaps) hindiNumberRow else numberRow)
         }
         if (hindiActive) {
-            // Dedicated always-accessible Matra & modifier strip
+            // Dedicated always-accessible Matra & modifier strip (explicit dp height so HorizontalScrollView never collapses)
+            val matraHeightPx = dp(38)
             val matraScroll = HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.85f).apply {
-                    setMargins(0, dp(1), 0, dp(3))
+                isFillViewport = true
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, matraHeightPx).apply {
+                    setMargins(0, dp(2), 0, dp(4))
                 }
             }
             val matraRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                layoutParams = FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, matraHeightPx)
             }
             val density = resources.displayMetrics.density
             for (matra in hindiMatraStrip) {
@@ -562,16 +822,16 @@ class ComposeKeyboardView(
                     text = matra
                     isAllCaps = false
                     setTextColor(theme.glowColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                     typeface = Typeface.DEFAULT_BOLD
-                    background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = true)
+                    background = obtainKeyDrawable(isPressed = false, isSpecialKey = true)
                     stateListAnimator = null
                     setPadding(0, 0, 0, 0)
                     minWidth = 0
                     minimumWidth = 0
                     minHeight = 0
                     minimumHeight = 0
-                    layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(34)).apply {
                         setMargins(dp(2), 0, dp(2), 0)
                     }
                     setOnTouchListener { v, event ->
@@ -579,11 +839,12 @@ class ComposeKeyboardView(
                         when (event.action) {
                             MotionEvent.ACTION_DOWN -> {
                                 performTapFeedback(b)
-                                b.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true, isSpecialKey = true)
+                                b.background = obtainKeyDrawable(isPressed = true, isSpecialKey = true)
+                                triggerNeonWaveFromButton(b)
                                 showKeyPreview(b)
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                b.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = true)
+                                b.background = obtainKeyDrawable(isPressed = false, isSpecialKey = true)
                                 hideKeyPreview()
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     keyPressListener(matra)
@@ -612,55 +873,106 @@ class ComposeKeyboardView(
             keys.addAll(processedAlpha)
         }
 
-        val spaceLabel = if (internalSearchActive) "Search Space" else languageLabel(config.activeLanguage)
-        val bottomRow = listOf(
-            if (isSymbolMode) "abc" else "!#1",
-            "🌐",
-            ",",
-            spaceLabel,
-            if (hindiActive) "।" else ".",
-            "﹀",
-            if (internalSearchActive) "🔍" else "↵"
-        )
+        val spaceLabel = when {
+            internalSearchActive -> "search space"
+            hindiActive -> "हिन्दी"
+            inputFieldType == InputFieldType.NORMAL && config.activeLanguage == "hinglish" -> "Hinglish → हि"
+            else -> "space"
+        }
+        val returnLabel = actionLabel
+        val bottomRow = when {
+            inputFieldType == InputFieldType.EMAIL && !internalSearchActive -> listOf(
+                if (isSymbolMode) "abc" else "123",
+                "@",
+                spaceLabel,
+                ".",
+                returnLabel
+            )
+            inputFieldType == InputFieldType.URL && !internalSearchActive -> listOf(
+                if (isSymbolMode) "abc" else "123",
+                "/",
+                spaceLabel,
+                ".",
+                returnLabel
+            )
+            else -> listOf(
+                if (isSymbolMode) "abc" else "123",
+                "🌐",
+                spaceLabel,
+                returnLabel
+            )
+        }
         keys.add(bottomRow)
 
-        val spacingPx = dp(config.keySpacingDp.toInt().coerceIn(1, 6))
+        val spacingPx = dp(config.keySpacingDp.toInt().coerceIn(2, 6))
         val density = resources.displayMetrics.density
 
-        for (row in keys) {
+        for ((rowIdx, row) in keys.withIndex()) {
+            val isBottomRow = rowIdx == keys.lastIndex
+            val isStaggeredNineRow = !hindiActive && !isBottomRow && row.size == 9
+            val isStaggeredSevenRow = !hindiActive && !isBottomRow && row.size == 9 &&
+                (row.first() == "⇧" || row.first() == "=\\<" || row.first() == "123" || row.first() == "!#1")
+            val isNineLetterMiddleRow = isStaggeredNineRow && !isStaggeredSevenRow
+
             val rowLayout = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                    setMargins(0, dp(2), 0, dp(2))
+                    setMargins(0, dp(3), 0, dp(3))
                 }
             }
 
-            for (key in row) {
+            if (isNineLetterMiddleRow) {
+                rowLayout.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.5f)
+                })
+            }
+
+            for ((keyIdx, key) in row.withIndex()) {
+                // Add gap spacer after Shift and before Backspace in Row 3 (matching screenshot)
+                if (isStaggeredSevenRow && keyIdx == row.lastIndex) {
+                    rowLayout.addView(View(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.2f)
+                    })
+                }
+
                 val special = isSpecialKeyLabel(key)
                 val displayText = if (hindiActive && key == "⇧") (if (isCaps) "व्यं" else "स्वर") else key
                 val button = Button(context).apply {
                     text = displayText
                     isAllCaps = false
-                    setTextColor(if (hindiActive && key == "⇧" && isCaps) theme.glowColor else theme.keyText)
+                    setTextColor(
+                        when {
+                            hindiActive && key == "⇧" && isCaps -> theme.glowColor
+                            key == "@" -> theme.glowColor
+                            else -> theme.keyText
+                        }
+                    )
                     typeface = KeyboardThemeRenderer.resolveTypeface(config.fontStyle)
-                    background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = special)
+                    background = obtainKeyDrawable(isPressed = false, isSpecialKey = special)
 
                     val baseSp = config.keyTextSizeSp.coerceIn(14f, 24f)
                     when {
                         key == "⇧" && hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        key.length > 2 && !hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        key == "!#1" || key == "abc" || key == "=\\<" || key == "Search Space" || key == spaceLabel -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        key.length > 2 && !hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        key == "123" || key == "!#1" || key == "abc" || key == "=\\<" -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         key == "⇧" -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                        key == "🌐" -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                        key == actionLabel -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
                         hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, (baseSp - 1.5f).coerceIn(13.5f, 20f))
                         else -> setTextSize(TypedValue.COMPLEX_UNIT_SP, baseSp)
                     }
 
-                    val weight = when (key.lowercase()) {
-                        spaceLabel.lowercase(), "space" -> 4.0f
-                        "↵", "🔍", "⇧", "⌫", "!#1", "abc", "=\\<" -> 1.5f
-                        "🌐", "﹀" -> 1.0f
-                        else -> 1f
+                    val weight = when {
+                        isBottomRow && key == spaceLabel && (inputFieldType == InputFieldType.EMAIL || inputFieldType == InputFieldType.URL) && !internalSearchActive -> 4.0f
+                        isBottomRow && key == spaceLabel -> 5.0f
+                        isBottomRow && (key == "123" || key == "abc") -> 1.3f
+                        isBottomRow && (key == "🌐" || key == "@" || key == "/") -> 1.2f
+                        isBottomRow && key == "." -> 1.0f
+                        isBottomRow && key == returnLabel -> 2.5f
+                        isStaggeredSevenRow && (keyIdx == 0 || keyIdx == row.lastIndex) -> 1.3f
+                        hindiActive && (key == "⇧" || key == "⌫") -> 1.0f
+                        else -> 1.0f
                     }
 
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
@@ -679,27 +991,70 @@ class ComposeKeyboardView(
                 }
                 buttons.add(button)
                 rowLayout.addView(button)
+
+                if (isStaggeredSevenRow && keyIdx == 0) {
+                    rowLayout.addView(View(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.2f)
+                    })
+                }
             }
+
+            if (isNineLetterMiddleRow) {
+                rowLayout.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.5f)
+                })
+            }
+
             container.addView(rowLayout)
         }
 
         parent.addView(container)
+        captureKeyBounds(container)
+    }
 
-        // Capture alpha key bounding boxes after layout for Swipe Typing
+    private fun captureKeyBounds(container: LinearLayout) {
         container.post {
             alphaKeyBounds.clear()
+            keyCenters.clear()
+            val rects = mutableListOf<RectF>()
+            val rootLoc = IntArray(2)
+            this@ComposeKeyboardView.getLocationInWindow(rootLoc)
+            val loc = IntArray(2)
             for (b in buttons) {
+                b.getLocationInWindow(loc)
+                val left = (loc[0] - rootLoc[0]).toFloat()
+                val top = (loc[1] - rootLoc[1]).toFloat()
+                val rect = RectF(left, top, left + b.width, top + b.height)
+                rects.add(rect)
+                keyCenters[b] = PointF(rect.centerX(), rect.centerY())
                 val txt = b.text.toString()
                 if (txt.length == 1 && txt[0].isLetter()) {
-                    val loc = IntArray(2)
-                    val rootLoc = IntArray(2)
-                    b.getLocationInWindow(loc)
-                    this@ComposeKeyboardView.getLocationInWindow(rootLoc)
-                    val left = (loc[0] - rootLoc[0]).toFloat()
-                    val top = (loc[1] - rootLoc[1]).toFloat()
-                    alphaKeyBounds[txt.lowercase()] = RectF(left, top, left + b.width, top + b.height)
+                    alphaKeyBounds[txt.lowercase()] = rect
                 }
             }
+            neonWaveOverlay.setKeyRects(rects, config.keyCornerRadiusDp * resources.displayMetrics.density)
+        }
+    }
+
+    private fun triggerNeonWaveFromButton(btn: Button) {
+        val waveEnabled = if (config.useCustomTheme) {
+            config.customWaveEnabled
+        } else {
+            theme.id == "neon_wave" || config.neonWaveEnabled
+        }
+        if (!waveEnabled) return
+        val center = keyCenters[btn]
+        if (center != null) {
+            neonWaveOverlay.triggerWave(center.x, center.y)
+        } else {
+            val loc = IntArray(2)
+            val rootLoc = IntArray(2)
+            btn.getLocationInWindow(loc)
+            getLocationInWindow(rootLoc)
+            neonWaveOverlay.triggerWave(
+                (loc[0] - rootLoc[0]) + btn.width / 2f,
+                (loc[1] - rootLoc[1]) + btn.height / 2f
+            )
         }
     }
 
@@ -727,7 +1082,7 @@ class ComposeKeyboardView(
                         val dist = hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble())
                         if (dist > dp(28)) {
                             isSwipeGesture = true
-                            hideKeyPreview()
+                            hideKeyPreview(immediate = true)
                             swipePoints.add(PointF(ev.x, ev.y))
                             swipeOverlay.updateTrail(swipePoints)
                             return true
@@ -743,11 +1098,9 @@ class ComposeKeyboardView(
                         swipePoints.clear()
                         isSwipeGesture = false
                         // Reset pressed state on all buttons
-                        val density = resources.displayMetrics.density
                         for (b in buttons) {
-                            b.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, false, isSpecialKeyLabel(b.text.toString()))
+                            b.background = obtainKeyDrawable(isPressed = false, isSpecialKey = isSpecialKeyLabel(b.text.toString()))
                             b.setTextColor(theme.keyText)
-                            b.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                             b.scaleX = 1f
                             b.scaleY = 1f
                         }
@@ -775,10 +1128,12 @@ class ComposeKeyboardView(
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
                 performTapFeedback(btn)
-                btn.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true, isSpecialKey = special)
+                btn.background = obtainKeyDrawable(isPressed = true, isSpecialKey = special)
                 btn.setTextColor(theme.glowColor)
-                btn.setShadowLayer(18f, 0f, 0f, theme.glowColor)
-                btn.animate().scaleX(1.06f).scaleY(1.06f).setDuration(45).start()
+                btn.animate().cancel()
+                btn.scaleX = 1.05f
+                btn.scaleY = 1.05f
+                triggerNeonWaveFromButton(btn)
                 showKeyPreview(btn)
 
                 if (rawKey == "⌫" || rawKey == "DEL") {
@@ -793,10 +1148,9 @@ class ComposeKeyboardView(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                btn.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = special)
+                btn.background = obtainKeyDrawable(isPressed = false, isSpecialKey = special)
                 btn.setTextColor(theme.keyText)
-                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-                btn.animate().scaleX(1.0f).scaleY(1.0f).setDuration(90).start()
+                btn.animate().scaleX(1.0f).scaleY(1.0f).setDuration(70).start()
                 hideKeyPreview()
 
                 if (rawKey == "⌫" || rawKey == "DEL") {
@@ -806,6 +1160,10 @@ class ComposeKeyboardView(
                     val label = btn.text.toString()
                     if (label == spaceLabel && abs(event.x - btn.width / 2f) > btn.width * 0.42f && !internalSearchActive) {
                         cycleLanguage()
+                    } else if (label == "🌐") {
+                        cycleLanguage()
+                    } else if (label == "return" || label == "search") {
+                        handleInternalKey(if (internalSearchActive) "🔍" else "↵")
                     } else {
                         handleInternalKey(if (label == spaceLabel) "SPACE" else label)
                     }
@@ -833,7 +1191,7 @@ class ComposeKeyboardView(
                 "🔍", "↵", "ENTER" -> {
                     closeInternalSearch()
                 }
-                "!#1", "abc", "=\\<" -> toggleSymbolMode(key)
+                "!#1", "123", "abc", "=\\<" -> toggleSymbolMode(key)
                 "⇧", "SHIFT" -> {
                     isCaps = !isCaps
                     updateCapsUI()
@@ -853,7 +1211,12 @@ class ComposeKeyboardView(
             return
         }
 
-        if (key == "!#1" || key == "abc" || key == "=\\<") {
+        if (key == "!#1" || key == "123" || key == "abc" || key == "=\\<") {
+            if (key == "abc" && (inputFieldType == InputFieldType.NUMBER || inputFieldType == InputFieldType.PHONE || inputFieldType == InputFieldType.DATETIME) && !isSymbolMode) {
+                forceAlphaOverride = true
+                buildLayout()
+                return
+            }
             toggleSymbolMode(key)
             return
         }
@@ -867,7 +1230,7 @@ class ComposeKeyboardView(
             return
         }
 
-        if (isCaps && key.length == 1 && !isSymbolMode && !isHindiLayout()) {
+        if (isCaps && key.length == 1 && !isSymbolMode && !isHindiLayout() && !isSpecialKeyLabel(key)) {
             keyPressListener(key)
             isCaps = false
             updateCapsUI()
@@ -879,7 +1242,7 @@ class ComposeKeyboardView(
 
     private fun toggleSymbolMode(key: String) {
         when (key) {
-            "!#1" -> {
+            "!#1", "123" -> {
                 isSymbolMode = true
                 symbolPage = 0
             }
@@ -897,21 +1260,15 @@ class ComposeKeyboardView(
 
     override fun performTapFeedback(view: View) {
         if (config.hapticEnabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                    vm?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasCachedVibrator) {
+                val idx = when (config.hapticStrength) {
+                    1 -> 0
+                    3 -> 2
+                    else -> 1
                 }
-                val duration = when (config.hapticStrength) {
-                    1 -> 8L
-                    3 -> 25L
-                    else -> 14L
-                }
-                if (vibrator?.hasVibrator() == true) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE))
+                val effect = vibrationEffects[idx]
+                if (effect != null) {
+                    cachedVibrator?.vibrate(effect)
                 } else {
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
@@ -931,66 +1288,77 @@ class ComposeKeyboardView(
 
     private fun showKeyPreview(btn: Button) {
         val text = btn.text.toString()
-        val spaceLabel = if (internalSearchActive) "Search Space" else languageLabel(config.activeLanguage)
-        if (isSpecialKeyLabel(text) || text == spaceLabel) return
+        val spaceLabel = when {
+            internalSearchActive -> "search space"
+            isHindiLayout() -> "हिन्दी"
+            config.activeLanguage == "hinglish" -> "Hinglish → हि"
+            else -> "space"
+        }
+        if (text.isEmpty() || isSpecialKeyLabel(text) || text == spaceLabel) return
 
-        if (keyPreviewPopup == null) {
-            keyPreviewText = TextView(context).apply {
-                gravity = Gravity.CENTER
-                textSize = 32f
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            keyPreviewPopup = PopupWindow(keyPreviewText, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                isTouchable = false
-                isClippingEnabled = false
-                elevation = 16f
-            }
+        repeatHandler.removeCallbacks(hidePreviewRunnable)
+        keyPreviewBadge.animate().cancel()
+
+        val popupWidth = (btn.width * 1.42f).toInt().coerceAtLeast(dp(44))
+        val popupHeight = (btn.height * 1.38f).toInt().coerceAtLeast(dp(50))
+        val lp = keyPreviewBadge.layoutParams as LayoutParams
+        if (lp.width != popupWidth || lp.height != popupHeight) {
+            lp.width = popupWidth
+            lp.height = popupHeight
+            keyPreviewBadge.layoutParams = lp
         }
 
-        keyPreviewText?.text = text
-        keyPreviewText?.setTextColor(theme.keyText)
-        val density = resources.displayMetrics.density
-        keyPreviewText?.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true)
+        keyPreviewBadge.text = text
+        keyPreviewBadge.setTextColor(theme.keyText)
+        keyPreviewBadge.typeface = KeyboardThemeRenderer.resolveTypeface(config.fontStyle)
+        keyPreviewBadge.background = cachedPreviewBg?.constantState?.newDrawable()?.mutate()
+            ?: KeyboardThemeRenderer.createKeyPreviewDrawable(resources.displayMetrics.density, config, theme)
 
-        val popupWidth = (btn.width * 1.45).toInt().coerceAtLeast(dp(42))
-        val popupHeight = (btn.height * 1.65).toInt().coerceAtLeast(dp(54))
-        keyPreviewPopup?.width = popupWidth
-        keyPreviewPopup?.height = popupHeight
+        getLocationInWindow(previewRootLoc)
+        btn.getLocationInWindow(previewBtnLoc)
+        val relX = previewBtnLoc[0] - previewRootLoc[0]
+        val relY = previewBtnLoc[1] - previewRootLoc[1]
+        val maxX = (width - popupWidth - dp(2)).coerceAtLeast(dp(2))
+        val maxY = (height - popupHeight - dp(2)).coerceAtLeast(dp(2))
+        val x = (relX - (popupWidth - btn.width) / 2).coerceIn(dp(2), maxX)
+        val y = (relY - popupHeight + dp(4)).coerceIn(dp(2), maxY)
 
-        val loc = IntArray(2)
-        btn.getLocationInWindow(loc)
-        val x = loc[0] - (popupWidth - btn.width) / 2
-        val y = loc[1] - popupHeight + (btn.height / 4)
+        keyPreviewBadge.translationX = x.toFloat()
+        keyPreviewBadge.translationY = y.toFloat()
+        keyPreviewBadge.alpha = 1f
+        keyPreviewBadge.scaleX = 1f
+        keyPreviewBadge.scaleY = 1f
+        keyPreviewBadge.visibility = View.VISIBLE
+        keyPreviewBadge.bringToFront()
+    }
 
-        if (keyPreviewPopup?.isShowing == true) {
-            keyPreviewPopup?.update(x, y, popupWidth, popupHeight)
-            keyPreviewText?.animate()?.cancel()
-            keyPreviewText?.alpha = 1f
-            keyPreviewText?.scaleX = 1f
-            keyPreviewText?.scaleY = 1f
+    private fun hideKeyPreview(immediate: Boolean = false) {
+        repeatHandler.removeCallbacks(hidePreviewRunnable)
+        if (immediate) {
+            keyPreviewBadge.animate().cancel()
+            keyPreviewBadge.visibility = View.GONE
         } else {
-            keyPreviewText?.alpha = 0f
-            keyPreviewText?.scaleX = 0.6f
-            keyPreviewText?.scaleY = 0.6f
-            keyPreviewPopup?.showAtLocation(btn, Gravity.NO_GRAVITY, x, y)
-            keyPreviewText?.animate()
-                ?.alpha(1f)?.scaleX(1f)?.scaleY(1f)
-                ?.setDuration(85)
-                ?.setInterpolator(OvershootInterpolator())
-                ?.start()
+            // Brief post-release hold keeps quick taps visibly flashing above the key
+            repeatHandler.postDelayed(hidePreviewRunnable, 95L)
         }
     }
 
-    private fun hideKeyPreview() {
-        if (keyPreviewPopup?.isShowing == true) {
-            keyPreviewText?.animate()?.cancel()
-            keyPreviewText?.animate()
-                ?.alpha(0f)?.scaleX(0.85f)?.scaleY(0.85f)
-                ?.setDuration(80)
-                ?.setInterpolator(AccelerateInterpolator())
-                ?.withEndAction { keyPreviewPopup?.dismiss() }
-                ?.start()
-        }
+    private fun fadeOutKeyPreview() {
+        if (keyPreviewBadge.visibility != View.VISIBLE) return
+        keyPreviewBadge.animate().cancel()
+        keyPreviewBadge.animate()
+            .alpha(0f)
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .setDuration(55)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                keyPreviewBadge.visibility = View.GONE
+                keyPreviewBadge.alpha = 1f
+                keyPreviewBadge.scaleX = 1f
+                keyPreviewBadge.scaleY = 1f
+            }
+            .start()
     }
 
     // --- KeyboardPanelHost Implementation ---
@@ -1041,8 +1409,50 @@ class ComposeKeyboardView(
         buildLayout()
     }
 
+    override fun onHandwritingStrokesRecognized(topCandidate: String, allCandidates: List<String>) {
+        (context as? KeyboardService)?.setHandwritingComposing(topCandidate, allCandidates)
+    }
+
+    override fun onHandwritingFinalize(addSpace: Boolean) {
+        (context as? KeyboardService)?.finalizeHandwritingComposing(addSpace)
+    }
+
+    override fun onHandwritingCancelComposing() {
+        (context as? KeyboardService)?.cancelHandwritingComposing()
+    }
+
+    override fun getHandwritingPreContext(): String {
+        return (context as? KeyboardService)?.getHandwritingPreContext() ?: ""
+    }
+
+    override fun onHandwritingBackspaceKey() {
+        (context as? KeyboardService)?.handleKey("⌫")
+    }
+
+    override fun onHandwritingEnterKey() {
+        (context as? KeyboardService)?.handleKey("↵")
+    }
+
+    override fun showNumberSymbolSuggestions() {
+        updateRichSuggestions(SuggestionResult(words = HandwritingPanelBuilder.quickNumberSymbols()))
+    }
+
+    fun clearHandwritingCanvasAfterCommit() {
+        handwritingState.hasPendingComposing = false
+        handwritingState.activeCanvas?.clearAll()
+    }
+
+    fun isHandwritingSymbolMode(): Boolean {
+        return currentPanel == KeyboardPanelMode.HANDWRITING && handwritingState.symbolMode
+    }
+
+    fun releaseHandwritingResources() {
+        handwritingManager.close()
+    }
+
     override fun cycleLanguage() {
-        val enabled = config.enabledLanguages.ifEmpty { listOf("en_IN", "hinglish", "hi_IN") }
+        val supported = listOf("en_IN", "hinglish", "hi_IN")
+        val enabled = config.enabledLanguages.filter { it in supported }.ifEmpty { supported }
         val idx = enabled.indexOf(config.activeLanguage)
         val next = enabled[(idx + 1) % enabled.size]
         if (next == "hi_IN") isCaps = false
@@ -1053,18 +1463,15 @@ class ComposeKeyboardView(
 
     private fun languageLabel(code: String): String {
         return when (code) {
-            "en_IN" -> "English (IN)"
-            "en_US" -> "English (US)"
-            "hinglish" -> "Hinglish"
+            "en_IN" -> "English"
+            "hinglish" -> "Hinglish → हिन्दी"
             "hi_IN" -> "हिन्दी / Hindi"
-            "es_ES" -> "Español"
-            "fr_FR" -> "Français"
-            else -> code
+            else -> "English"
         }
     }
 
     private fun isSpecialKeyLabel(key: String): Boolean {
-        return key in setOf("⇧", "स्वर", "व्यं", "⌫", "!#1", "abc", "=\\<", "🌐", "﹀", "↵", "🔍")
+        return key in setOf("⇧", "स्वर", "व्यं", "⌫", "!#1", "123", "abc", "=\\<", "🌐", "😊", "﹀", "↵", "➤", "✓", "⇥", "➔", "return", "search", "🔍")
     }
 
     private fun dp(value: Int): Int {
@@ -1113,6 +1520,320 @@ private class SwipeOverlayView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (!path.isEmpty) {
             canvas.drawPath(path, paint)
+        }
+    }
+}
+
+private class NeonWaveOverlayView(context: Context) : View(context) {
+
+    private data class NearbyKeyGlow(
+        val rect: RectF,
+        val dist: Float,
+        val radialFalloff: Float,
+        val color: Int
+    )
+
+    private data class WavePulse(
+        val cx: Float,
+        val cy: Float,
+        val startMs: Long,
+        val maxRadius: Float,
+        val style: String,
+        val nearbyKeys: List<NearbyKeyGlow>
+    )
+
+    private val pulses = mutableListOf<WavePulse>()
+    private var keyRects: List<RectF> = emptyList()
+    private var haloCornerPx = 18f
+    private var durationMs = 800f
+    private var radiusDp = 145f
+    private var waveStyle = "radial"
+    private var waveC1 = Color.parseColor("#00F5FF")
+    private var waveC2 = Color.parseColor("#7B61FF")
+    private var waveC3 = Color.parseColor("#FF2CF5")
+    private var lastColorKey = ""
+
+    private val density = resources.displayMetrics.density
+    private val minRadiusPx = 24f * density
+    private val bandWidthPx = 52f * density
+    private val rowTolerancePx = 40f * density
+    private val beamHalfThicknessPx = 26f * density
+    private val haloOutsetPx = 2f * density
+
+    private val waveGradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val beamHPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val beamVPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rainbowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val underKeyGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+    }
+
+    init {
+        rebuildUnitShaders()
+    }
+
+    fun configure(
+        color1Hex: String,
+        color2Hex: String,
+        color3Hex: String,
+        waveStyle: String,
+        duration: Float,
+        radiusDp: Float,
+        cornerRadiusPx: Float
+    ) {
+        durationMs = duration.coerceIn(450f, 1600f)
+        this.radiusDp = radiusDp.coerceIn(80f, 240f)
+        this.waveStyle = waveStyle
+        haloCornerPx = cornerRadiusPx + haloOutsetPx
+        val key = "$color1Hex|$color2Hex|$color3Hex"
+        if (key != lastColorKey) {
+            lastColorKey = key
+            waveC1 = parseColorSafe(color1Hex, "#00F5FF")
+            waveC2 = parseColorSafe(color2Hex, "#7B61FF")
+            waveC3 = parseColorSafe(color3Hex, "#FF2CF5")
+            rebuildUnitShaders()
+        }
+    }
+
+    private fun rebuildUnitShaders() {
+        val c1 = waveC1
+        val c2 = waveC2
+        val c3 = waveC3
+        waveGradientPaint.shader = RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(
+                Color.argb(55, Color.red(c1), Color.green(c1), Color.blue(c1)),
+                Color.argb(150, Color.red(c2), Color.green(c2), Color.blue(c2)),
+                Color.argb(225, Color.red(c1), Color.green(c1), Color.blue(c1)),
+                Color.argb(120, Color.red(c3), Color.green(c3), Color.blue(c3)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.35f, 0.68f, 0.88f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        ringPaint.shader = RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(25, Color.red(c2), Color.green(c2), Color.blue(c2)),
+                Color.argb(240, Color.red(c1), Color.green(c1), Color.blue(c1)),
+                Color.argb(190, Color.red(c3), Color.green(c3), Color.blue(c3)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.56f, 0.78f, 0.90f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        beamHPaint.shader = LinearGradient(
+            -1f, 0f, 1f, 0f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(175, Color.red(c3), Color.green(c3), Color.blue(c3)),
+                Color.argb(235, Color.red(c1), Color.green(c1), Color.blue(c1)),
+                Color.argb(175, Color.red(c2), Color.green(c2), Color.blue(c2)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        beamVPaint.shader = LinearGradient(
+            0f, -1f, 0f, 1f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(175, Color.red(c3), Color.green(c3), Color.blue(c3)),
+                Color.argb(235, Color.red(c1), Color.green(c1), Color.blue(c1)),
+                Color.argb(175, Color.red(c2), Color.green(c2), Color.blue(c2)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        rainbowPaint.shader = RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(
+                Color.argb(120, 0, 245, 255),
+                Color.argb(190, 123, 97, 255),
+                Color.argb(225, 255, 44, 245),
+                Color.argb(180, 255, 196, 0),
+                Color.argb(130, 57, 255, 20),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.26f, 0.50f, 0.72f, 0.88f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    private fun parseColorSafe(hex: String, fallback: String): Int {
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            Color.parseColor(fallback)
+        }
+    }
+
+    fun setKeyRects(rects: List<RectF>, cornerRadiusPx: Float) {
+        keyRects = rects
+        haloCornerPx = cornerRadiusPx + haloOutsetPx
+    }
+
+    fun triggerWave(cx: Float, cy: Float) {
+        val style = waveStyle
+        val localMaxRadius = radiusDp * density
+        val nearby = ArrayList<NearbyKeyGlow>(14)
+        for (rect in keyRects) {
+            val dx = abs(rect.centerX() - cx)
+            val dy = abs(rect.centerY() - cy)
+            val dist = when (style) {
+                "horizontal" -> {
+                    if (dy > rowTolerancePx) continue
+                    dx
+                }
+                "cross" -> {
+                    if (dx > rowTolerancePx && dy > rowTolerancePx) continue
+                    maxOf(dx, dy)
+                }
+                else -> hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            }
+            if (dist <= localMaxRadius) {
+                val expanded = RectF(
+                    rect.left - haloOutsetPx,
+                    rect.top - haloOutsetPx,
+                    rect.right + haloOutsetPx,
+                    rect.bottom + haloOutsetPx
+                )
+                val ratio = (dist / localMaxRadius).coerceIn(0f, 1f)
+                val color = if (style == "rainbow") {
+                    Color.HSVToColor(floatArrayOf((ratio * 300f + 185f) % 360f, 0.92f, 1f))
+                } else {
+                    blendNeonGradient(ratio)
+                }
+                nearby.add(NearbyKeyGlow(expanded, dist, 1f - ratio, color))
+            }
+        }
+        pulses.add(WavePulse(cx, cy, SystemClock.uptimeMillis(), localMaxRadius, style, nearby))
+        if (pulses.size > 3) {
+            pulses.removeAt(0)
+        }
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (pulses.isEmpty()) return
+
+        val now = SystemClock.uptimeMillis()
+        val iter = pulses.iterator()
+
+        while (iter.hasNext()) {
+            val p = iter.next()
+            val elapsed = (now - p.startMs).toFloat()
+            if (elapsed >= durationMs) {
+                iter.remove()
+                continue
+            }
+
+            val t = (elapsed / durationMs).coerceIn(0f, 1f)
+            val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+            val outerRadius = minRadiusPx + eased * (p.maxRadius - minRadiusPx)
+            val fade = ((1f - t) * (1f - t * 0.35f)).coerceIn(0f, 1f)
+            val alphaInt = (255 * fade).toInt().coerceIn(0, 255)
+
+            when (p.style) {
+                "ring" -> {
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(outerRadius, outerRadius)
+                    ringPaint.alpha = alphaInt
+                    canvas.drawCircle(0f, 0f, 1f, ringPaint)
+                    canvas.restore()
+                }
+                "horizontal" -> {
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(outerRadius * 1.15f, beamHalfThicknessPx * (1.1f - t * 0.25f))
+                    beamHPaint.alpha = alphaInt
+                    canvas.drawRect(-1f, -1f, 1f, 1f, beamHPaint)
+                    canvas.restore()
+                }
+                "cross" -> {
+                    val armThickness = beamHalfThicknessPx * 0.85f * (1.1f - t * 0.25f)
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(outerRadius, armThickness)
+                    beamHPaint.alpha = alphaInt
+                    canvas.drawRect(-1f, -1f, 1f, 1f, beamHPaint)
+                    canvas.restore()
+
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(armThickness, outerRadius * 0.85f)
+                    beamVPaint.alpha = alphaInt
+                    canvas.drawRect(-1f, -1f, 1f, 1f, beamVPaint)
+                    canvas.restore()
+                }
+                "rainbow" -> {
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(outerRadius, outerRadius)
+                    rainbowPaint.alpha = alphaInt
+                    canvas.drawCircle(0f, 0f, 1f, rainbowPaint)
+                    canvas.restore()
+                }
+                else -> {
+                    canvas.save()
+                    canvas.translate(p.cx, p.cy)
+                    canvas.scale(outerRadius, outerRadius)
+                    waveGradientPaint.alpha = alphaInt
+                    canvas.drawCircle(0f, 0f, 1f, waveGradientPaint)
+                    canvas.restore()
+                }
+            }
+
+            val crestRatio = if (p.style == "ring") 0.82f else 0.68f
+            val localBand = if (p.style == "ring") bandWidthPx * 0.62f else bandWidthPx
+            val crestRadius = outerRadius * crestRatio
+            for (nk in p.nearbyKeys) {
+                val diff = abs(nk.dist - crestRadius)
+                if (diff < localBand) {
+                    val strength = (1f - diff / localBand) * fade * nk.radialFalloff
+                    underKeyGlowPaint.color = nk.color
+                    underKeyGlowPaint.alpha = (220 * strength).toInt()
+                    canvas.drawRoundRect(nk.rect, haloCornerPx, haloCornerPx, underKeyGlowPaint)
+                }
+            }
+        }
+
+        if (pulses.isNotEmpty()) {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun blendNeonGradient(ratio: Float): Int {
+        return if (ratio < 0.5f) {
+            val k = ratio * 2f
+            Color.rgb(
+                (Color.red(waveC1) + (Color.red(waveC2) - Color.red(waveC1)) * k).toInt(),
+                (Color.green(waveC1) + (Color.green(waveC2) - Color.green(waveC1)) * k).toInt(),
+                (Color.blue(waveC1) + (Color.blue(waveC2) - Color.blue(waveC1)) * k).toInt()
+            )
+        } else {
+            val k = (ratio - 0.5f) * 2f
+            Color.rgb(
+                (Color.red(waveC2) + (Color.red(waveC3) - Color.red(waveC2)) * k).toInt(),
+                (Color.green(waveC2) + (Color.green(waveC3) - Color.green(waveC2)) * k).toInt(),
+                (Color.blue(waveC2) + (Color.blue(waveC3) - Color.blue(waveC2)) * k).toInt()
+            )
         }
     }
 }

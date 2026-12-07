@@ -6,21 +6,9 @@
     <subtype
         android:imeSubtypeLocale="en_IN"
         android:imeSubtypeMode="keyboard"
-        android:label="English (India)" />
-    <subtype
-        android:imeSubtypeLocale="en_US"
-        android:imeSubtypeMode="keyboard"
-        android:label="English (US)" />
+        android:label="English" />
     <subtype
         android:imeSubtypeLocale="hi_IN"
         android:imeSubtypeMode="keyboard"
         android:label="Hindi / Hinglish" />
-    <subtype
-        android:imeSubtypeLocale="es_ES"
-        android:imeSubtypeMode="keyboard"
-        android:label="Spanish" />
-    <subtype
-        android:imeSubtypeLocale="fr_FR"
-        android:imeSubtypeMode="keyboard"
-        android:label="French" />
 </input-method>

@@ -18,6 +18,22 @@ class KeyboardSettings {
   final String fontStyle;
   final String customBgImagePath;
   final double bgImageDimAlpha;
+  final bool neonWaveEnabled;
+  final String waveStyle;
+  final String waveColor1;
+  final String waveColor2;
+  final String waveColor3;
+  final double waveDurationMs;
+  final double waveRadiusDp;
+  final double waveKeyOpacity;
+  final bool customWaveEnabled;
+  final String customWaveStyle;
+  final String customWaveColor1;
+  final String customWaveColor2;
+  final String customWaveColor3;
+  final double customWaveDurationMs;
+  final double customWaveRadiusDp;
+  final double customWaveKeyOpacity;
   final String sound;
   final bool soundEnabled;
   final double soundVolume;
@@ -45,7 +61,7 @@ class KeyboardSettings {
   final bool learnFromTyping;
 
   const KeyboardSettings({
-    this.theme = 'neon_cyan',
+    this.theme = 'default_standard',
     this.useCustomTheme = false,
     this.customBgColor = '#0A0F1E',
     this.customBgGradientEnd = '#1C1033',
@@ -62,6 +78,22 @@ class KeyboardSettings {
     this.fontStyle = 'sans',
     this.customBgImagePath = '',
     this.bgImageDimAlpha = 0.55,
+    this.neonWaveEnabled = false,
+    this.waveStyle = 'radial',
+    this.waveColor1 = '#00F5FF',
+    this.waveColor2 = '#7B61FF',
+    this.waveColor3 = '#FF2CF5',
+    this.waveDurationMs = 800.0,
+    this.waveRadiusDp = 145.0,
+    this.waveKeyOpacity = 0.72,
+    this.customWaveEnabled = false,
+    this.customWaveStyle = 'radial',
+    this.customWaveColor1 = '#00E5FF',
+    this.customWaveColor2 = '#7B61FF',
+    this.customWaveColor3 = '#FF2CF5',
+    this.customWaveDurationMs = 750.0,
+    this.customWaveRadiusDp = 140.0,
+    this.customWaveKeyOpacity = 0.78,
     this.sound = 'default',
     this.soundEnabled = true,
     this.soundVolume = 1.0,
@@ -70,7 +102,7 @@ class KeyboardSettings {
     this.showNumberRow = true,
     this.activeLanguage = 'en_IN',
     this.autoDetectLanguage = true,
-    this.enabledLanguages = const ['en_IN', 'en_US', 'hinglish', 'hi_IN', 'es_ES', 'fr_FR'],
+    this.enabledLanguages = const ['en_IN', 'hinglish', 'hi_IN'],
     this.autoCorrectEnabled = true,
     this.autoCapsEnabled = true,
     this.nextWordPredictionEnabled = true,
@@ -97,7 +129,7 @@ class KeyboardSettings {
     String toS(dynamic v, String fallback) => v is String ? v : fallback;
 
     return KeyboardSettings(
-      theme: toS(m['theme'], 'neon_cyan'),
+      theme: toS(m['theme'], 'default_standard'),
       useCustomTheme: toB(m['useCustomTheme'], false),
       customBgColor: toS(m['customBgColor'], '#0A0F1E'),
       customBgGradientEnd: toS(m['customBgGradientEnd'], '#1C1033'),
@@ -114,6 +146,22 @@ class KeyboardSettings {
       fontStyle: toS(m['fontStyle'], 'sans'),
       customBgImagePath: toS(m['customBgImagePath'], ''),
       bgImageDimAlpha: toD(m['bgImageDimAlpha'], 0.55),
+      neonWaveEnabled: toB(m['neonWaveEnabled'], false),
+      waveStyle: toS(m['waveStyle'], 'radial'),
+      waveColor1: toS(m['waveColor1'], '#00F5FF'),
+      waveColor2: toS(m['waveColor2'], '#7B61FF'),
+      waveColor3: toS(m['waveColor3'], '#FF2CF5'),
+      waveDurationMs: toD(m['waveDurationMs'], 800.0),
+      waveRadiusDp: toD(m['waveRadiusDp'], 145.0),
+      waveKeyOpacity: toD(m['waveKeyOpacity'], 0.72),
+      customWaveEnabled: toB(m['customWaveEnabled'], false),
+      customWaveStyle: toS(m['customWaveStyle'], 'radial'),
+      customWaveColor1: toS(m['customWaveColor1'], '#00E5FF'),
+      customWaveColor2: toS(m['customWaveColor2'], '#7B61FF'),
+      customWaveColor3: toS(m['customWaveColor3'], '#FF2CF5'),
+      customWaveDurationMs: toD(m['customWaveDurationMs'], 750.0),
+      customWaveRadiusDp: toD(m['customWaveRadiusDp'], 140.0),
+      customWaveKeyOpacity: toD(m['customWaveKeyOpacity'], 0.78),
       sound: toS(m['sound'], 'default'),
       soundEnabled: toB(m['soundEnabled'], true),
       soundVolume: toD(m['soundVolume'], 1.0),
@@ -124,7 +172,7 @@ class KeyboardSettings {
       autoDetectLanguage: toB(m['autoDetectLanguage'], true),
       enabledLanguages: (m['enabledLanguages'] is List)
           ? (m['enabledLanguages'] as List).map((e) => e.toString()).toList()
-          : const ['en_IN', 'en_US', 'hinglish', 'hi_IN', 'es_ES', 'fr_FR'],
+          : const ['en_IN', 'hinglish', 'hi_IN'],
       autoCorrectEnabled: toB(m['autoCorrectEnabled'], true),
       autoCapsEnabled: toB(m['autoCapsEnabled'], true),
       nextWordPredictionEnabled: toB(m['nextWordPredictionEnabled'], true),
@@ -162,6 +210,22 @@ class KeyboardSettings {
         'fontStyle': fontStyle,
         'customBgImagePath': customBgImagePath,
         'bgImageDimAlpha': bgImageDimAlpha,
+        'neonWaveEnabled': neonWaveEnabled,
+        'waveStyle': waveStyle,
+        'waveColor1': waveColor1,
+        'waveColor2': waveColor2,
+        'waveColor3': waveColor3,
+        'waveDurationMs': waveDurationMs,
+        'waveRadiusDp': waveRadiusDp,
+        'waveKeyOpacity': waveKeyOpacity,
+        'customWaveEnabled': customWaveEnabled,
+        'customWaveStyle': customWaveStyle,
+        'customWaveColor1': customWaveColor1,
+        'customWaveColor2': customWaveColor2,
+        'customWaveColor3': customWaveColor3,
+        'customWaveDurationMs': customWaveDurationMs,
+        'customWaveRadiusDp': customWaveRadiusDp,
+        'customWaveKeyOpacity': customWaveKeyOpacity,
         'sound': sound,
         'soundEnabled': soundEnabled,
         'soundVolume': soundVolume,
@@ -207,6 +271,22 @@ class KeyboardSettings {
     String? fontStyle,
     String? customBgImagePath,
     double? bgImageDimAlpha,
+    bool? neonWaveEnabled,
+    String? waveStyle,
+    String? waveColor1,
+    String? waveColor2,
+    String? waveColor3,
+    double? waveDurationMs,
+    double? waveRadiusDp,
+    double? waveKeyOpacity,
+    bool? customWaveEnabled,
+    String? customWaveStyle,
+    String? customWaveColor1,
+    String? customWaveColor2,
+    String? customWaveColor3,
+    double? customWaveDurationMs,
+    double? customWaveRadiusDp,
+    double? customWaveKeyOpacity,
     String? sound,
     bool? soundEnabled,
     double? soundVolume,
@@ -251,6 +331,22 @@ class KeyboardSettings {
       fontStyle: fontStyle ?? this.fontStyle,
       customBgImagePath: customBgImagePath ?? this.customBgImagePath,
       bgImageDimAlpha: bgImageDimAlpha ?? this.bgImageDimAlpha,
+      neonWaveEnabled: neonWaveEnabled ?? this.neonWaveEnabled,
+      waveStyle: waveStyle ?? this.waveStyle,
+      waveColor1: waveColor1 ?? this.waveColor1,
+      waveColor2: waveColor2 ?? this.waveColor2,
+      waveColor3: waveColor3 ?? this.waveColor3,
+      waveDurationMs: waveDurationMs ?? this.waveDurationMs,
+      waveRadiusDp: waveRadiusDp ?? this.waveRadiusDp,
+      waveKeyOpacity: waveKeyOpacity ?? this.waveKeyOpacity,
+      customWaveEnabled: customWaveEnabled ?? this.customWaveEnabled,
+      customWaveStyle: customWaveStyle ?? this.customWaveStyle,
+      customWaveColor1: customWaveColor1 ?? this.customWaveColor1,
+      customWaveColor2: customWaveColor2 ?? this.customWaveColor2,
+      customWaveColor3: customWaveColor3 ?? this.customWaveColor3,
+      customWaveDurationMs: customWaveDurationMs ?? this.customWaveDurationMs,
+      customWaveRadiusDp: customWaveRadiusDp ?? this.customWaveRadiusDp,
+      customWaveKeyOpacity: customWaveKeyOpacity ?? this.customWaveKeyOpacity,
       sound: sound ?? this.sound,
       soundEnabled: soundEnabled ?? this.soundEnabled,
       soundVolume: soundVolume ?? this.soundVolume,

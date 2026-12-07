@@ -20,12 +20,9 @@ class _ProductivityScreenState extends State<ProductivityScreen> with SingleTick
   bool _loading = true;
 
   static const _languageLabels = <String, String>{
-    'en_IN': 'English (India)',
-    'en_US': 'English (US)',
-    'hinglish': 'Hinglish + Regional (Nimadi/Malvi)',
-    'hi_IN': 'Hindi (हिन्दी Transliteration)',
-    'es_ES': 'Spanish (Español)',
-    'fr_FR': 'French (Français)',
+    'en_IN': 'English',
+    'hinglish': 'Hinglish (Roman → हिन्दी)',
+    'hi_IN': 'Hindi (हिन्दी Keyboard)',
   };
 
   @override
@@ -239,7 +236,7 @@ class _ProductivityScreenState extends State<ProductivityScreen> with SingleTick
         const Text('Active & Enabled Languages', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         SwitchListTile(
           title: const Text('Automatic Language Detection'),
-          subtitle: const Text('Detect English, Hindi, Hinglish, Spanish & French while typing'),
+          subtitle: const Text('Detect English, Hindi & Hinglish while typing'),
           value: _settings.autoDetectLanguage,
           onChanged: (v) => _updateSetting(_settings.copyWith(autoDetectLanguage: v)),
         ),

@@ -18,6 +18,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import java.util.concurrent.Executors
 import androidx.core.content.FileProvider
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
@@ -33,6 +34,15 @@ class KeyboardService : InputMethodService() {
     private var clipboardManager: ClipboardManager? = null
     private var lastSpaceTime: Long = 0
     private var currentComposingWord = ""
+    private var handwritingComposingActive = false
+    private var handwritingComposingText = ""
+    private var lastSuggestionKey: String? = null
+
+    private val learningExecutor = Executors.newSingleThreadExecutor()
+    private val romanTailRegex = Regex("""([a-zA-Z]+)$""")
+    private val tokenRegex = Regex("""([^\s]+)$""")
+    private val prevWordSpaceRegex = Regex("""([a-zA-Z\u0900-\u097F]+)\s+[^\s]+$""")
+    private val prevWordTrailingRegex = Regex("""([a-zA-Z\u0900-\u097F]+)\s+$""")
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureClipboardIfSafe()
@@ -49,31 +59,50 @@ class KeyboardService : InputMethodService() {
         captureClipboardIfSafe()
     }
 
-    override fun onDestroy() {
-        clipboardManager?.removePrimaryClipChangedListener(clipListener)
-        super.onDestroy()
-    }
-
-    override fun onCreateInputView(): View {
-        keyboardView = ComposeKeyboardView(this) { key ->
-            handleKey(key)
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        lastSuggestionKey = null
+        if (!restarting) {
+            handwritingComposingActive = false
+            handwritingComposingText = ""
         }
-        keyboardView.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT
-        )
-        return keyboardView
+        if (this::keyboardView.isInitialized) {
+            if (!restarting) {
+                keyboardView.clearHandwritingCanvasAfterCommit()
+            }
+            keyboardView.updateEditorInfo(attribute)
+            currentInputConnection?.let {
+                updateCapsState(it)
+            }
+        }
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        lastSuggestionKey = null
+        if (!restarting) {
+            handwritingComposingActive = false
+            handwritingComposingText = ""
+        }
         if (this::keyboardView.isInitialized) {
-            keyboardView.updateTheme()
+            if (!restarting) {
+                keyboardView.clearHandwritingCanvasAfterCommit()
+            }
+            keyboardView.updateEditorInfo(info)
             currentInputConnection?.let {
                 updateCapsState(it)
                 checkSuggestions(it)
             }
         }
+    }
+
+    override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        learningExecutor.shutdown()
+        if (this::keyboardView.isInitialized) {
+            keyboardView.releaseHandwritingResources()
+        }
+        super.onDestroy()
     }
 
     private fun captureClipboardIfSafe() {
@@ -91,26 +120,48 @@ class KeyboardService : InputMethodService() {
         }
     }
 
-    private fun handleKey(key: String) {
+    override fun onCreateInputView(): View {
+        keyboardView = ComposeKeyboardView(this) { key ->
+            handleKey(key)
+        }
+        keyboardView.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        )
+        return keyboardView
+    }
+
+    fun handleKey(key: String) {
         val ic: InputConnection = currentInputConnection ?: return
+        if (handwritingComposingActive && key !in setOf("⇧", "SHIFT", "abc", "!#1", "123", "=\\<")) {
+            ic.finishComposingText()
+            handwritingComposingActive = false
+            handwritingComposingText = ""
+        }
 
         when (key) {
             "⌫", "DEL" -> {
                 ic.deleteSurroundingText(1, 0)
             }
-            "🔍", "ENTER", "↵" -> {
+            "🔍", "ENTER", "↵", "➤", "✓", "⇥", "➔", "return" -> {
+                commitHinglishWordBeforeCursor(ic)
                 val actionId = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_UNSPECIFIED
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    actionId == EditorInfo.IME_ACTION_SEND ||
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_NEXT ||
+                    actionId == EditorInfo.IME_ACTION_GO
+                ) {
                     ic.performEditorAction(actionId)
                 } else {
                     ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                     ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                 }
             }
-            "SPACE", "English(India)" -> {
+            "SPACE", "space", "English(India)" -> {
                 handleSpacePress(ic)
             }
-            "⇧", "SHIFT", "abc", "!#1", "=\\<" -> {
+            "⇧", "SHIFT", "abc", "!#1", "123", "=\\<" -> {
                 // Handled internally by ComposeKeyboardView
             }
             "🌐" -> {
@@ -124,12 +175,28 @@ class KeyboardService : InputMethodService() {
                 requestHideSelf(0)
             }
             else -> {
+                if (key in setOf(".", ",", "?", "!", "।", "॥")) {
+                    commitHinglishWordBeforeCursor(ic)
+                }
                 ic.commitText(key, 1)
             }
         }
 
         updateCapsState(ic)
         checkSuggestions(ic)
+    }
+
+    private fun commitHinglishWordBeforeCursor(ic: InputConnection) {
+        if (!this::keyboardView.isInitialized || keyboardView.inputFieldType != ComposeKeyboardView.InputFieldType.NORMAL) return
+        if (prefs.getConfig().activeLanguage != "hinglish") return
+        val textBefore = ic.getTextBeforeCursor(40, 0)?.toString() ?: return
+        val match = romanTailRegex.find(textBefore) ?: return
+        val roman = match.value
+        val hindi = typingEngine.transliterateRomanToHindi(roman)
+        if (hindi.isNotEmpty() && hindi != roman) {
+            ic.deleteSurroundingText(roman.length, 0)
+            ic.commitText(hindi, 1)
+        }
     }
 
     private fun handleSpacePress(ic: InputConnection) {
@@ -145,18 +212,24 @@ class KeyboardService : InputMethodService() {
         }
 
         // Check shortcut or auto-correct for word just before cursor
-        val tokenMatch = Regex("""([^\s]+)$""").find(textBefore)
+        val tokenMatch = tokenRegex.find(textBefore)
         if (tokenMatch != null) {
             val token = tokenMatch.value
-            val prevMatch = Regex("""([a-zA-Z\u0900-\u097F]+)\s+[^\s]+$""").find(textBefore)
+            val prevMatch = prevWordSpaceRegex.find(textBefore)
             val prevWord = prevMatch?.groupValues?.getOrNull(1)
-            val replacement = typingEngine.getAutoCorrectOnSpace(token)
+            val replacement = if (this::keyboardView.isInitialized && keyboardView.inputFieldType != ComposeKeyboardView.InputFieldType.NORMAL) {
+                null
+            } else {
+                typingEngine.getAutoCorrectOnSpace(token)
+            }
             val finalWord = if (replacement != null && replacement != token) replacement else token
 
             if (!PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
-                prefs.incrementWordFrequency(finalWord)
-                if (prevWord != null) {
-                    prefs.recordWordTransition(prevWord, finalWord)
+                learningExecutor.execute {
+                    prefs.incrementWordFrequency(finalWord)
+                    if (prevWord != null) {
+                        prefs.recordWordTransition(prevWord, finalWord)
+                    }
                 }
             }
             if (replacement != null && replacement != token) {
@@ -202,14 +275,45 @@ class KeyboardService : InputMethodService() {
 
     private fun checkSuggestions(ic: InputConnection) {
         if (!this::keyboardView.isInitialized) return
-        if (PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
+        if (PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo) ||
+            keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.PASSWORD
+        ) {
+            currentComposingWord = ""
+            keyboardView.updateSuggestions(emptyList())
+            return
+        }
+
+        if (keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.EMAIL) {
+            currentComposingWord = ""
+            keyboardView.updateRichSuggestions(
+                SuggestionResult(words = listOf("@gmail.com", "@yahoo.com", "@outlook.com", ".com", ".in"))
+            )
+            return
+        }
+
+        if (keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.URL) {
+            currentComposingWord = ""
+            keyboardView.updateRichSuggestions(
+                SuggestionResult(words = listOf("https://", "www.", ".com", ".in"))
+            )
+            return
+        }
+
+        if (keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.NUMBER ||
+            keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.PHONE ||
+            keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.DATETIME
+        ) {
             currentComposingWord = ""
             keyboardView.updateSuggestions(emptyList())
             return
         }
 
         val textBefore = ic.getTextBeforeCursor(60, 0)?.toString() ?: ""
-        val wordMatch = Regex("""([^\s]+)$""").find(textBefore)
+        val key = "${keyboardView.inputFieldType}|${prefs.getConfig().activeLanguage}|$textBefore"
+        if (key == lastSuggestionKey) return
+        lastSuggestionKey = key
+
+        val wordMatch = tokenRegex.find(textBefore)
         currentComposingWord = wordMatch?.value ?: ""
 
         val result = typingEngine.getSuggestions(textBefore)
@@ -222,7 +326,10 @@ class KeyboardService : InputMethodService() {
         val candidates = typingEngine.decodeSwipePath(points, keyBounds)
         if (candidates.isEmpty()) return
 
-        val topWord = candidates.first()
+        val rawTop = candidates.first()
+        val topWord = if (prefs.getConfig().activeLanguage == "hinglish" && rawTop.all { it in 'a'..'z' || it in 'A'..'Z' }) {
+            typingEngine.transliterateRomanToHindi(rawTop)
+        } else rawTop
         val textBefore = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
         val needsSpaceBefore = textBefore.isNotEmpty() && !textBefore.endsWith(" ") && !textBefore.endsWith("\n")
         val finalWord = if (textBefore.isEmpty() || textBefore.endsWith(". ") || textBefore.endsWith("\n")) {
@@ -236,6 +343,32 @@ class KeyboardService : InputMethodService() {
 
     fun commitSuggestion(word: String) {
         val ic = currentInputConnection ?: return
+        val isPassword = PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)
+        val suffix = if (this::keyboardView.isInitialized &&
+            (keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.EMAIL ||
+                keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.URL ||
+                ((handwritingComposingActive || keyboardView.isHandwritingSymbolMode()) && word.length == 1 && !word[0].isLetterOrDigit()) ||
+                (keyboardView.isHandwritingSymbolMode() && word.length == 1))
+        ) "" else " "
+
+        if (handwritingComposingActive) {
+            ic.commitText("$word$suffix", 1)
+            handwritingComposingActive = false
+            handwritingComposingText = ""
+            if (this::keyboardView.isInitialized) {
+                keyboardView.clearHandwritingCanvasAfterCommit()
+            }
+            if (!isPassword) {
+                learningExecutor.execute {
+                    prefs.incrementWordFrequency(word)
+                }
+            }
+            currentComposingWord = ""
+            lastSuggestionKey = null
+            checkSuggestions(ic)
+            return
+        }
+
         val beforeBeforeComposing = ic.getTextBeforeCursor(80, 0)?.toString() ?: ""
         if (currentComposingWord.isNotEmpty()) {
             ic.deleteSurroundingText(currentComposingWord.length, 0)
@@ -245,17 +378,111 @@ class KeyboardService : InputMethodService() {
         } else {
             beforeBeforeComposing
         }
-        val prevWord = Regex("""([a-zA-Z\u0900-\u097F]+)\s+$""").find(prevBase)?.groupValues?.getOrNull(1)
+        val prevWord = prevWordTrailingRegex.find(prevBase)?.groupValues?.getOrNull(1)
 
-        ic.commitText("$word ", 1)
-        if (!PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
-            prefs.incrementWordFrequency(word)
-            if (prevWord != null) {
-                prefs.recordWordTransition(prevWord, word)
+        ic.commitText("$word$suffix", 1)
+        if (!isPassword) {
+            learningExecutor.execute {
+                prefs.incrementWordFrequency(word)
+                if (prevWord != null) {
+                    prefs.recordWordTransition(prevWord, word)
+                }
             }
         }
         currentComposingWord = ""
         checkSuggestions(ic)
+    }
+
+    fun setHandwritingComposing(topCandidate: String, mlKitCandidates: List<String>) {
+        val ic = currentInputConnection ?: return
+        if (topCandidate.isEmpty()) {
+            cancelHandwritingComposing()
+            return
+        }
+
+        ic.setComposingText(topCandidate, 1)
+        handwritingComposingActive = true
+        handwritingComposingText = topCandidate
+
+        if (!this::keyboardView.isInitialized) return
+        val isSensitive = PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo) ||
+            keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.PASSWORD
+        if (isSensitive) {
+            keyboardView.updateSuggestions(emptyList())
+            return
+        }
+
+        val cfg = prefs.getConfig()
+        val merged = LinkedHashSet<String>()
+        merged.add(topCandidate)
+        if (cfg.activeLanguage == "hinglish" && topCandidate.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+            val hindiTranslit = typingEngine.transliterateRomanToHindi(topCandidate.lowercase())
+            if (hindiTranslit.isNotEmpty() && hindiTranslit != topCandidate) {
+                merged.add(hindiTranslit)
+            }
+        }
+        mlKitCandidates.forEach { if (it.isNotEmpty()) merged.add(it) }
+
+        val textBeforeAll = ic.getTextBeforeCursor(60, 0)?.toString() ?: ""
+        val engineRes = typingEngine.getSuggestions(textBeforeAll)
+        engineRes.words.forEach { if (it.isNotEmpty()) merged.add(it) }
+
+        val emojis = if (cfg.emojiPredictionEnabled) {
+            EmojiRepository.predictEmojisForText(topCandidate)
+        } else {
+            emptyList()
+        }
+        keyboardView.updateRichSuggestions(
+            SuggestionResult(
+                words = merged.take(6),
+                emojis = emojis.take(2),
+                detectedLanguage = cfg.activeLanguage
+            )
+        )
+    }
+
+    fun finalizeHandwritingComposing(addSpace: Boolean) {
+        val ic = currentInputConnection ?: return
+        val committed = handwritingComposingText
+        if (handwritingComposingActive) {
+            ic.finishComposingText()
+            handwritingComposingActive = false
+            handwritingComposingText = ""
+            if (committed.isNotBlank() && !PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
+                learningExecutor.execute {
+                    prefs.incrementWordFrequency(committed.trim())
+                }
+            }
+        }
+        if (addSpace) {
+            ic.commitText(" ", 1)
+        }
+        lastSuggestionKey = null
+        updateCapsState(ic)
+        checkSuggestions(ic)
+    }
+
+    fun cancelHandwritingComposing() {
+        val ic = currentInputConnection ?: return
+        if (handwritingComposingActive) {
+            ic.setComposingText("", 1)
+            ic.finishComposingText()
+            handwritingComposingActive = false
+            handwritingComposingText = ""
+        }
+        lastSuggestionKey = null
+        checkSuggestions(ic)
+    }
+
+    fun getHandwritingPreContext(): String {
+        val ic = currentInputConnection ?: return ""
+        val raw = ic.getTextBeforeCursor(40, 0)?.toString() ?: ""
+        val base = if (handwritingComposingActive && handwritingComposingText.isNotEmpty() && raw.endsWith(handwritingComposingText)) {
+            raw.dropLast(handwritingComposingText.length)
+        } else {
+            raw
+        }
+        return base.takeLast(20)
     }
 
     fun insertText(text: String) {
