@@ -61,6 +61,14 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
         "bataw", "riyo", "he", "ni", "tharo", "maro", "hove", "aai", "gai", "dikro", "rayu"
     )
 
+    private val hindiWords = listOf(
+        "नमस्ते", "नमस्कार", "कैसे", "क्या", "मैं", "तुम", "आप", "हम", "है", "हैं", "हूँ", "था", "थी", "थे",
+        "नहीं", "हाँ", "ठीक", "अच्छा", "बहुत", "बढ़िया", "धन्यवाद", "शुक्रिया", "कृपया", "माफ़", "ज़रूर",
+        "बिल्कुल", "सुप्रभात", "शुभ", "रात्रि", "प्रभात", "जन्मदिन", "बधाई", "प्यार", "दोस्त", "भाई", "बहन",
+        "परिवार", "घर", "काम", "आज", "कल", "अभी", "समय", "खुशी", "मज़ा", "ईश्वर", "भगवान", "दीवाली", "होली",
+        "भारत", "हिन्दी", "हिंदी", "चाय", "पानी", "खाना", "मिलते", "बात", "करो", "रहा", "रही", "रहे", "मेरा", "तेरा"
+    )
+
     private val hindiTranslitMap = mapOf(
         "namaste" to "नमस्ते",
         "kya" to "क्या",
@@ -254,6 +262,7 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
                 combined.addAll(englishWords)
             }
             "hi_IN" -> {
+                combined.addAll(hindiWords)
                 combined.addAll(hindiTranslitMap.values)
                 combined.addAll(hinglishAndRegionalWords)
                 combined.addAll(englishWords)
@@ -336,8 +345,8 @@ class TypingEngine(private val prefs: KeyboardPreferences) {
             return SuggestionResult(words = combinedNext.take(4), emojis = emojis.take(2), detectedLanguage = detectedLang)
         }
 
-        // Composing current word
-        val wordMatch = Regex("""([a-zA-Z']+)$""").find(textBeforeCursor)
+        // Composing current word (Latin or Hindi Devanagari)
+        val wordMatch = Regex("""([a-zA-Z'\u0900-\u097F]+)$""").find(textBeforeCursor)
         if (wordMatch == null) {
             return SuggestionResult(emptyList(), detectedLanguage = detectedLang)
         }

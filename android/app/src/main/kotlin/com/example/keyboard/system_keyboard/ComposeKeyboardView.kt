@@ -105,6 +105,21 @@ class ComposeKeyboardView(
     private var downY = 0f
 
     private val numberRow = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+    private val hindiNumberRow = listOf("१", "२", "३", "४", "५", "६", "७", "८", "९", "०")
+    private val hindiMatraStrip = listOf(
+        "ा", "ि", "ी", "ु", "ू", "ृ", "ॄ", "े", "ै", "ो", "ौ", "ॉ", "ॅ",
+        "ं", "ँ", "ः", "्", "र्", "्र", "़", "ऽ", "।", "॥", "य़"
+    )
+    private val hindiConsonantRows = listOf(
+        listOf("क", "ख", "ग", "घ", "च", "छ", "ज", "झ", "ट", "ठ", "ड"),
+        listOf("ढ", "ण", "त", "थ", "द", "ध", "न", "प", "फ", "ब", "भ"),
+        listOf("⇧", "म", "य", "र", "ल", "व", "श", "ष", "स", "ह", "⌫")
+    )
+    private val hindiVowelRows = listOf(
+        listOf("अ", "आ", "इ", "ई", "उ", "ऊ", "ऋ", "ॠ", "ए", "ऐ", "ओ"),
+        listOf("औ", "अं", "अः", "ऑ", "ऍ", "क्ष", "त्र", "ज्ञ", "श्र", "ड़", "ढ़"),
+        listOf("⇧", "ङ", "ञ", "क़", "ख़", "ग़", "ज़", "फ़", "ॐ", "।", "⌫")
+    )
     private val alphaRows = listOf(
         listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
         listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
@@ -168,11 +183,16 @@ class ComposeKeyboardView(
         }
     }
 
+    private fun isHindiLayout(): Boolean {
+        return config.activeLanguage == "hi_IN" && !isSymbolMode && !internalSearchActive
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredHeightDp = if (currentPanel == KeyboardPanelMode.ALPHA && !internalSearchActive) {
-            config.keyboardHeightDp.coerceIn(260f, 410f)
-        } else {
-            (config.keyboardHeightDp + 36f).coerceIn(310f, 440f)
+        val baseHeight = config.keyboardHeightDp.coerceIn(260f, 410f)
+        val desiredHeightDp = when {
+            currentPanel != KeyboardPanelMode.ALPHA || internalSearchActive -> (baseHeight + 36f).coerceIn(310f, 440f)
+            isHindiLayout() -> (baseHeight + 28f).coerceIn(300f, 440f)
+            else -> baseHeight
         }
         val heightPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
@@ -184,7 +204,7 @@ class ComposeKeyboardView(
     }
 
     fun setAutoCaps(caps: Boolean) {
-        if (!config.autoCapsEnabled) return
+        if (!config.autoCapsEnabled || isHindiLayout()) return
         if (isCaps != caps && currentPanel == KeyboardPanelMode.ALPHA && !isSymbolMode) {
             isCaps = caps
             updateCapsUI()
@@ -192,9 +212,10 @@ class ComposeKeyboardView(
     }
 
     private fun updateCapsUI() {
+        val hindi = isHindiLayout()
         for (btn in buttons) {
             val text = btn.text.toString()
-            if (text.length == 1 && text[0].isLetter() && text != "⇧" && text != "⌫") {
+            if (!hindi && text.length == 1 && text[0].isLetter() && text != "⇧" && text != "⌫") {
                 btn.text = if (isCaps) text.uppercase() else text.lowercase()
             } else if (text == "⇧") {
                 btn.setTextColor(if (isCaps) theme.glowColor else theme.keyText)
@@ -519,11 +540,69 @@ class ComposeKeyboardView(
         keysContainer = container
 
         val keys = mutableListOf<List<String>>()
+        val hindiActive = isHindiLayout()
         if (config.showNumberRow) {
-            keys.add(numberRow)
+            keys.add(if (hindiActive && isCaps) hindiNumberRow else numberRow)
         }
+        if (hindiActive) {
+            // Dedicated always-accessible Matra & modifier strip
+            val matraScroll = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.85f).apply {
+                    setMargins(0, dp(1), 0, dp(3))
+                }
+            }
+            val matraRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val density = resources.displayMetrics.density
+            for (matra in hindiMatraStrip) {
+                val mBtn = Button(context).apply {
+                    text = matra
+                    isAllCaps = false
+                    setTextColor(theme.glowColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = true)
+                    stateListAnimator = null
+                    setPadding(0, 0, 0, 0)
+                    minWidth = 0
+                    minimumWidth = 0
+                    minHeight = 0
+                    minimumHeight = 0
+                    layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                        setMargins(dp(2), 0, dp(2), 0)
+                    }
+                    setOnTouchListener { v, event ->
+                        val b = v as Button
+                        when (event.action) {
+                            MotionEvent.ACTION_DOWN -> {
+                                performTapFeedback(b)
+                                b.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = true, isSpecialKey = true)
+                                showKeyPreview(b)
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                b.background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = true)
+                                hideKeyPreview()
+                                if (event.action == MotionEvent.ACTION_UP) {
+                                    keyPressListener(matra)
+                                }
+                            }
+                        }
+                        true
+                    }
+                }
+                matraRow.addView(mBtn)
+            }
+            matraScroll.addView(matraRow)
+            container.addView(matraScroll)
+        }
+
         if (isSymbolMode) {
             keys.addAll(if (symbolPage == 0) symbolRowsPage1 else symbolRowsPage2)
+        } else if (hindiActive) {
+            keys.addAll(if (isCaps) hindiVowelRows else hindiConsonantRows)
         } else {
             val processedAlpha = alphaRows.map { row ->
                 row.map { key ->
@@ -539,7 +618,7 @@ class ComposeKeyboardView(
             "🌐",
             ",",
             spaceLabel,
-            ".",
+            if (hindiActive) "।" else ".",
             "﹀",
             if (internalSearchActive) "🔍" else "↵"
         )
@@ -559,18 +638,21 @@ class ComposeKeyboardView(
 
             for (key in row) {
                 val special = isSpecialKeyLabel(key)
+                val displayText = if (hindiActive && key == "⇧") (if (isCaps) "व्यं" else "स्वर") else key
                 val button = Button(context).apply {
-                    text = key
+                    text = displayText
                     isAllCaps = false
-                    setTextColor(theme.keyText)
+                    setTextColor(if (hindiActive && key == "⇧" && isCaps) theme.glowColor else theme.keyText)
                     typeface = KeyboardThemeRenderer.resolveTypeface(config.fontStyle)
                     background = KeyboardThemeRenderer.createKeyDrawable(density, config, theme, isPressed = false, isSpecialKey = special)
 
                     val baseSp = config.keyTextSizeSp.coerceIn(14f, 24f)
                     when {
-                        key.length > 2 -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        key == "!#1" || key == "abc" || key == "=\\<" -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        key == "⇧" && hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        key.length > 2 && !hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        key == "!#1" || key == "abc" || key == "=\\<" || key == "Search Space" || key == spaceLabel -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         key == "⇧" -> setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                        hindiActive -> setTextSize(TypedValue.COMPLEX_UNIT_SP, (baseSp - 1.5f).coerceIn(13.5f, 20f))
                         else -> setTextSize(TypedValue.COMPLEX_UNIT_SP, baseSp)
                     }
 
@@ -625,6 +707,7 @@ class ComposeKeyboardView(
         val canSwipe = config.swipeTypingEnabled &&
             currentPanel == KeyboardPanelMode.ALPHA &&
             !isSymbolMode &&
+            !isHindiLayout() &&
             !internalSearchActive &&
             alphaKeyBounds.isNotEmpty()
 
@@ -774,13 +857,17 @@ class ComposeKeyboardView(
             toggleSymbolMode(key)
             return
         }
-        if (key == "⇧" || key == "SHIFT") {
+        if (key == "⇧" || key == "SHIFT" || key == "स्वर" || key == "व्यं") {
             isCaps = !isCaps
-            updateCapsUI()
+            if (isHindiLayout()) {
+                buildLayout()
+            } else {
+                updateCapsUI()
+            }
             return
         }
 
-        if (isCaps && key.length == 1 && !isSymbolMode) {
+        if (isCaps && key.length == 1 && !isSymbolMode && !isHindiLayout()) {
             keyPressListener(key)
             isCaps = false
             updateCapsUI()
@@ -844,7 +931,8 @@ class ComposeKeyboardView(
 
     private fun showKeyPreview(btn: Button) {
         val text = btn.text.toString()
-        if (text.length > 1 || text == "⇧" || text == "⌫" || text == "🌐" || text == "🔍" || text == "↵" || text == "﹀") return
+        val spaceLabel = if (internalSearchActive) "Search Space" else languageLabel(config.activeLanguage)
+        if (isSpecialKeyLabel(text) || text == spaceLabel) return
 
         if (keyPreviewPopup == null) {
             keyPreviewText = TextView(context).apply {
@@ -957,6 +1045,7 @@ class ComposeKeyboardView(
         val enabled = config.enabledLanguages.ifEmpty { listOf("en_IN", "hinglish", "hi_IN") }
         val idx = enabled.indexOf(config.activeLanguage)
         val next = enabled[(idx + 1) % enabled.size]
+        if (next == "hi_IN") isCaps = false
         prefs.setString("activeLanguage", next)
         buildLayout()
         android.widget.Toast.makeText(context, "Language: ${languageLabel(next)}", android.widget.Toast.LENGTH_SHORT).show()
@@ -975,7 +1064,7 @@ class ComposeKeyboardView(
     }
 
     private fun isSpecialKeyLabel(key: String): Boolean {
-        return key in setOf("⇧", "⌫", "!#1", "abc", "=\\<", "🌐", "﹀", "↵", "🔍")
+        return key in setOf("⇧", "स्वर", "व्यं", "⌫", "!#1", "abc", "=\\<", "🌐", "﹀", "↵", "🔍")
     }
 
     private fun dp(value: Int): Int {
