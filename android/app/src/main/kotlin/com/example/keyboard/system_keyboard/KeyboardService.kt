@@ -1,95 +1,123 @@
 package com.example.keyboard.system_keyboard
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.PointF
+import android.graphics.RectF
 import android.inputmethodservice.InputMethodService
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
 
 class KeyboardService : InputMethodService() {
 
     private lateinit var keyboardView: ComposeKeyboardView
+    private lateinit var prefs: KeyboardPreferences
+    private lateinit var typingEngine: TypingEngine
+    private lateinit var gifRepository: GifRepository
+
+    private var clipboardManager: ClipboardManager? = null
     private var lastSpaceTime: Long = 0
     private var currentComposingWord = ""
-    
-    // Combined dictionary for English, Hinglish, Nimadi, and Malvi
-    private val dictionary = listOf(
-        // English
-        "the", "be", "to", "of", "and", "a", "in", "that", "have", "I", 
-        "it", "for", "not", "on", "with", "he", "as", "you", "do", "at",
-        "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
-        "or", "an", "will", "my", "one", "all", "would", "there", "their", "what",
-        "so", "up", "out", "if", "about", "who", "get", "which", "go", "me",
-        "hello", "how", "are", "good", "morning", "night", "yes", "no", "ok", "okay",
-        "thanks", "thank", "please", "sorry", "love", "much", "time", "can", "know",
-        
-        // Hindi / Hinglish
-        "hi", "bro", "bhai", "kya", "kar", "raha", "hai", "kaise", "ho", "aaj",
-        "kal", "mera", "tera", "nahi", "haan", "yaar", "chal", "kaha", "idhar", 
-        "udhar", "jaldi", "aao", "karo", "mujhe", "tujhe", "hum", "tum", "aap", "baat",
-        
-        // Nimadi & Malvi (Regional)
-        "kai", "kathe", "jaano", "aayo", "choro", "chori", "kha", "pivo", "bhari", 
-        "motiyar", "dikra", "kahu", "padio", "jaye", "karto", "kay", "katha", 
-        "jana", "aana", "bhaya", "dada", "bhiya", "bataw", "riyo", "he", "ni", 
-        "tharo", "maro", "hove", "aai", "gai", "dikro", "kar", "rayu"
-    )
+
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboardIfSafe()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = KeyboardPreferences(this)
+        typingEngine = TypingEngine(prefs)
+        gifRepository = GifRepository(this, prefs)
+
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+        captureClipboardIfSafe()
+    }
+
+    override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        super.onDestroy()
+    }
 
     override fun onCreateInputView(): View {
         keyboardView = ComposeKeyboardView(this) { key ->
             handleKey(key)
         }
-        val layoutParams = android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            800 // default height for now
+        keyboardView.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
         )
-        keyboardView.layoutParams = layoutParams
         return keyboardView
     }
 
-    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         if (this::keyboardView.isInitialized) {
             keyboardView.updateTheme()
+            currentInputConnection?.let {
+                updateCapsState(it)
+                checkSuggestions(it)
+            }
+        }
+    }
+
+    private fun captureClipboardIfSafe() {
+        try {
+            if (PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) return
+            val cm = clipboardManager ?: return
+            if (!cm.hasPrimaryClip()) return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+            if (PrivacyGuard.isSensitiveClip(clip.description, text)) return
+            prefs.addClipboardText(text)
+        } catch (_: Exception) {
+            // Ignore restricted background clipboard reads on Android 10+
         }
     }
 
     private fun handleKey(key: String) {
-        val ic: InputConnection? = currentInputConnection
-        if (ic == null) return
+        val ic: InputConnection = currentInputConnection ?: return
 
         when (key) {
             "⌫", "DEL" -> {
                 ic.deleteSurroundingText(1, 0)
             }
             "🔍", "ENTER", "↵" -> {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            }
-            "SPACE", "English(India)" -> {
-                val now = System.currentTimeMillis()
-                if (now - lastSpaceTime < 500) {
-                    ic.deleteSurroundingText(1, 0)
-                    ic.commitText(". ", 1)
-                    lastSpaceTime = 0
+                val actionId = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_UNSPECIFIED
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO) {
+                    ic.performEditorAction(actionId)
                 } else {
-                    ic.commitText(" ", 1)
-                    lastSpaceTime = now
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                 }
             }
-            "⇧", "SHIFT", "abc", "!#1" -> {
+            "SPACE", "English(India)" -> {
+                handleSpacePress(ic)
+            }
+            "⇧", "SHIFT", "abc", "!#1", "=\\<" -> {
                 // Handled internally by ComposeKeyboardView
             }
             "🌐" -> {
-                try {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                        switchToNextInputMethod(false)
-                    } else {
-                        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                        imm.showInputMethodPicker()
-                    }
-                } catch (e: Exception) {
-                    val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                    imm.showInputMethodPicker()
+                if (this::keyboardView.isInitialized) {
+                    keyboardView.cycleLanguage()
+                } else {
+                    showImePicker()
                 }
             }
             "﹀" -> {
@@ -99,13 +127,74 @@ class KeyboardService : InputMethodService() {
                 ic.commitText(key, 1)
             }
         }
-        
+
         updateCapsState(ic)
+        checkSuggestions(ic)
     }
 
-    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+    private fun handleSpacePress(ic: InputConnection) {
+        val textBefore = ic.getTextBeforeCursor(40, 0)?.toString() ?: ""
+
+        // Double space -> period
+        val now = System.currentTimeMillis()
+        if (now - lastSpaceTime < 450 && textBefore.endsWith(" ") && !textBefore.endsWith(". ")) {
+            ic.deleteSurroundingText(1, 0)
+            ic.commitText(". ", 1)
+            lastSpaceTime = 0
+            return
+        }
+
+        // Check shortcut or auto-correct for word just before cursor
+        val tokenMatch = Regex("""([^\s]+)$""").find(textBefore)
+        if (tokenMatch != null) {
+            val token = tokenMatch.value
+            val prevMatch = Regex("""([a-zA-Z\u0900-\u097F]+)\s+[^\s]+$""").find(textBefore)
+            val prevWord = prevMatch?.groupValues?.getOrNull(1)
+            val replacement = typingEngine.getAutoCorrectOnSpace(token)
+            val finalWord = if (replacement != null && replacement != token) replacement else token
+
+            if (!PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
+                prefs.incrementWordFrequency(finalWord)
+                if (prevWord != null) {
+                    prefs.recordWordTransition(prevWord, finalWord)
+                }
+            }
+            if (replacement != null && replacement != token) {
+                ic.deleteSurroundingText(token.length, 0)
+                ic.commitText("$replacement ", 1)
+                lastSpaceTime = now
+                return
+            }
+        }
+
+        ic.commitText(" ", 1)
+        lastSpaceTime = now
+    }
+
+    private fun showImePicker() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                switchToNextInputMethod(false)
+            } else {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showInputMethodPicker()
+            }
+        } catch (_: Exception) {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        currentInputConnection?.let { 
+        currentInputConnection?.let {
             updateCapsState(it)
             checkSuggestions(it)
         }
@@ -113,134 +202,173 @@ class KeyboardService : InputMethodService() {
 
     private fun checkSuggestions(ic: InputConnection) {
         if (!this::keyboardView.isInitialized) return
-        
-        val textBefore = ic.getTextBeforeCursor(20, 0) ?: ""
-        // Get the last alphabetical word before cursor
-        val lastWordMatch = Regex("([a-zA-Z]+)$").find(textBefore)
-        
-        if (lastWordMatch != null) {
-            currentComposingWord = lastWordMatch.value
-            val prefix = currentComposingWord.lowercase()
-            
-            // Generate suggestions matching the prefix (but not the exact prefix itself)
-            val suggestions = dictionary
-                .filter { it.lowercase().startsWith(prefix) && it.lowercase() != prefix }
-                .take(3)
-                
-            // Capitalize suggestion if user is typing with caps
-            val formattedSuggestions = suggestions.map { word ->
-                if (currentComposingWord[0].isUpperCase()) {
-                    word.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
-                } else {
-                    word
-                }
-            }
-            keyboardView.updateSuggestions(formattedSuggestions)
-        } else {
+        if (PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
             currentComposingWord = ""
             keyboardView.updateSuggestions(emptyList())
+            return
         }
+
+        val textBefore = ic.getTextBeforeCursor(60, 0)?.toString() ?: ""
+        val wordMatch = Regex("""([^\s]+)$""").find(textBefore)
+        currentComposingWord = wordMatch?.value ?: ""
+
+        val result = typingEngine.getSuggestions(textBefore)
+        val convGifs = gifRepository.suggestForConversation(textBefore)
+        keyboardView.updateRichSuggestions(result, convGifs)
+    }
+
+    fun handleSwipePath(points: List<PointF>, keyBounds: Map<String, RectF>) {
+        val ic = currentInputConnection ?: return
+        val candidates = typingEngine.decodeSwipePath(points, keyBounds)
+        if (candidates.isEmpty()) return
+
+        val topWord = candidates.first()
+        val textBefore = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+        val needsSpaceBefore = textBefore.isNotEmpty() && !textBefore.endsWith(" ") && !textBefore.endsWith("\n")
+        val finalWord = if (textBefore.isEmpty() || textBefore.endsWith(". ") || textBefore.endsWith("\n")) {
+            topWord.replaceFirstChar { it.titlecase() }
+        } else topWord
+
+        ic.commitText((if (needsSpaceBefore) " " else "") + "$finalWord ", 1)
+        currentComposingWord = ""
+        keyboardView.updateRichSuggestions(SuggestionResult(words = candidates.drop(1)))
     }
 
     fun commitSuggestion(word: String) {
         val ic = currentInputConnection ?: return
+        val beforeBeforeComposing = ic.getTextBeforeCursor(80, 0)?.toString() ?: ""
         if (currentComposingWord.isNotEmpty()) {
             ic.deleteSurroundingText(currentComposingWord.length, 0)
         }
+        val prevBase = if (currentComposingWord.isNotEmpty()) {
+            beforeBeforeComposing.dropLast(currentComposingWord.length)
+        } else {
+            beforeBeforeComposing
+        }
+        val prevWord = Regex("""([a-zA-Z\u0900-\u097F]+)\s+$""").find(prevBase)?.groupValues?.getOrNull(1)
+
         ic.commitText("$word ", 1)
+        if (!PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo)) {
+            prefs.incrementWordFrequency(word)
+            if (prevWord != null) {
+                prefs.recordWordTransition(prevWord, word)
+            }
+        }
         currentComposingWord = ""
-        keyboardView.updateSuggestions(emptyList())
+        checkSuggestions(ic)
+    }
+
+    fun insertText(text: String) {
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        updateCapsState(ic)
+    }
+
+    fun getCurrentTextForAi(): String {
+        val ic = currentInputConnection ?: return ""
+        val before = ic.getTextBeforeCursor(350, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(100, 0)?.toString() ?: ""
+        return (before + after).trim()
+    }
+
+    fun replaceCurrentSentence(newText: String) {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(350, 0)?.toString() ?: ""
+        if (before.isEmpty()) {
+            ic.commitText(newText, 1)
+            return
+        }
+        // Replace up to last newline or sentence boundary, or all of `before` if short
+        val boundary = maxOf(before.lastIndexOf('\n'), before.lastIndexOf(". "))
+        val charsToDelete = if (boundary >= 0 && before.length - boundary < 220) {
+            before.length - boundary - (if (before[boundary] == '.') 2 else 1)
+        } else {
+            before.length
+        }
+        if (charsToDelete > 0) {
+            ic.deleteSurroundingText(charsToDelete, 0)
+        }
+        ic.commitText(newText, 1)
     }
 
     private fun updateCapsState(ic: InputConnection) {
         if (!this::keyboardView.isInitialized) return
-        
         val textBefore = ic.getTextBeforeCursor(2, 0) ?: ""
-        val shouldCaps = textBefore.isEmpty() || textBefore.endsWith(". ") || textBefore.endsWith("? ") || textBefore.endsWith("! ") || textBefore.endsWith("\n")
+        val shouldCaps = textBefore.isEmpty() ||
+            textBefore.endsWith(". ") ||
+            textBefore.endsWith("? ") ||
+            textBefore.endsWith("! ") ||
+            textBefore.endsWith("\n")
         keyboardView.setAutoCaps(shouldCaps)
     }
 
-    fun sendGif(gifUrl: String) {
+    fun sendGif(gifUrl: String, isSticker: Boolean = false) {
         val ic = currentInputConnection ?: return
-        
+        Toast.makeText(this, if (isSticker) "Sending sticker..." else "Sending GIF...", Toast.LENGTH_SHORT).show()
+
         Thread {
             try {
-                // Download GIF
-                val url = java.net.URL(gifUrl)
-                val connection = url.openConnection()
-                connection.connect()
-                val inputStream = connection.getInputStream()
-                
-                // Save to cache
-                val dir = java.io.File(cacheDir, "gifs")
-                if (!dir.exists()) dir.mkdirs()
-                val file = java.io.File(dir, "keyboard_gif_${System.currentTimeMillis()}.gif")
-                val outputStream = java.io.FileOutputStream(file)
-                inputStream.copyTo(outputStream)
-                outputStream.close()
-                inputStream.close()
-                
-                // Commit Content on Main Thread
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                val file = gifRepository.getOrDownloadMediaFile(gifUrl, isSticker)
+                val mimeType = when (file.extension.lowercase()) {
+                    "webp" -> "image/webp"
+                    "png" -> "image/png"
+                    else -> "image/gif"
+                }
+
+                Handler(Looper.getMainLooper()).post {
+                    val uri = FileProvider.getUriForFile(
                         this@KeyboardService,
                         "com.example.keyboard.fileprovider",
                         file
                     )
-                    
-                    val description = android.content.ClipDescription("GIF", arrayOf("image/gif"))
-                    val info = androidx.core.view.inputmethod.InputContentInfoCompat(uri, description, null)
-                    
+                    val description = ClipDescription(if (isSticker) "Sticker" else "GIF", arrayOf(mimeType))
+                    val info = InputContentInfoCompat(uri, description, null)
                     val editorInfo = currentInputEditorInfo
-                    val mimeTypes = androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(editorInfo)
-                    
-                    var supported = false
-                    for (mime in mimeTypes) {
-                        if (android.content.ClipDescription.compareMimeTypes(mime, "image/gif")) {
-                            supported = true
-                            break
-                        }
+                    val mimeTypes = EditorInfoCompat.getContentMimeTypes(editorInfo)
+
+                    val supported = mimeTypes.any {
+                        ClipDescription.compareMimeTypes(it, mimeType) ||
+                            ClipDescription.compareMimeTypes(it, "image/*")
                     }
 
                     if (supported) {
-                        val success = androidx.core.view.inputmethod.InputConnectionCompat.commitContent(
+                        val success = InputConnectionCompat.commitContent(
                             ic,
                             editorInfo,
                             info,
-                            androidx.core.view.inputmethod.InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
                             null
                         )
                         if (!success) {
-                            fallbackShareGif(uri)
+                            fallbackShareMedia(uri, mimeType)
                         }
                     } else {
-                        // Not supported by the text field, fallback to share intent
-                        fallbackShareGif(uri)
+                        fallbackShareMedia(uri, mimeType)
                     }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(this@KeyboardService, "Failed to load GIF", android.widget.Toast.LENGTH_SHORT).show()
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(this@KeyboardService, "Failed to load media", Toast.LENGTH_SHORT).show()
                 }
             }
         }.start()
     }
 
-    private fun fallbackShareGif(uri: android.net.Uri) {
+    private fun fallbackShareMedia(uri: Uri, mimeType: String) {
         try {
-            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = "image/gif"
-                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = android.content.Intent.createChooser(shareIntent, "Share GIF").apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val chooser = Intent.createChooser(shareIntent, "Share GIF / Sticker").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(chooser)
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(this, "GIF not supported in this text field", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "GIF not supported in this text field", Toast.LENGTH_SHORT).show()
         }
     }
 }

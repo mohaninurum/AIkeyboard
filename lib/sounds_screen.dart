@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'services/platform_bridge.dart';
 
 class SoundsScreen extends StatefulWidget {
   const SoundsScreen({super.key});
@@ -9,10 +9,11 @@ class SoundsScreen extends StatefulWidget {
 }
 
 class _SoundsScreenState extends State<SoundsScreen> {
-  static const platform = MethodChannel('com.example.keyboard/settings');
   String _currentSound = 'default';
   bool _isSoundEnabled = true;
+  double _soundVolume = 1.0;
   bool _isHapticEnabled = true;
+  int _hapticStrength = 2;
   bool _isLoading = true;
 
   @override
@@ -22,23 +23,19 @@ class _SoundsScreenState extends State<SoundsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    try {
-      final settings = await platform.invokeMapMethod<String, dynamic>('getSettings');
-      if (settings != null && mounted) {
-        setState(() {
-          _currentSound = settings['sound'] as String? ?? 'default';
-          _isSoundEnabled = settings['soundEnabled'] as bool? ?? true;
-          _isHapticEnabled = settings['hapticEnabled'] as bool? ?? true;
-          _isLoading = false;
-        });
-      }
-    } on PlatformException catch (e) {
-      debugPrint("Failed to load settings: '\${e.message}'.");
-      if (mounted) setState(() => _isLoading = false);
-    }
+    final settings = await PlatformBridge.getSettings();
+    if (!mounted) return;
+    setState(() {
+      _currentSound = settings.sound;
+      _isSoundEnabled = settings.soundEnabled;
+      _soundVolume = settings.soundVolume;
+      _isHapticEnabled = settings.hapticEnabled;
+      _hapticStrength = settings.hapticStrength;
+      _isLoading = false;
+    });
   }
 
-  final List<Map<String, String>> _sounds = [
+  final List<Map<String, String>> _sounds = const [
     {'name': 'Default Click', 'id': 'default', 'icon': 'touch_app'},
     {'name': 'Mechanical', 'id': 'mechanical', 'icon': 'keyboard'},
     {'name': 'Typewriter', 'id': 'typewriter', 'icon': 'type_specimen'},
@@ -67,77 +64,93 @@ class _SoundsScreenState extends State<SoundsScreen> {
   }
 
   Future<void> _applySound(String soundId) async {
-    try {
-      await platform.invokeMethod('setSound', {'soundName': soundId});
-      setState(() {
-        _currentSound = soundId;
-      });
-      // Play demo sound
-      await platform.invokeMethod('playDemoSound', {'soundName': soundId});
-      
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Keypress sound updated!'),
-          duration: Duration(seconds: 1),
-        ),
-      );
-    } on PlatformException catch (e) {
-      debugPrint("Failed to set sound: '\${e.message}'.");
-    }
+    await PlatformBridge.setSound(soundId);
+    if (!mounted) return;
+    setState(() => _currentSound = soundId);
+    await PlatformBridge.playDemoSound(soundId);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Keypress sound updated!'), duration: Duration(seconds: 1)),
+    );
   }
 
   Future<void> _toggleSound(bool value) async {
-    try {
-      await platform.invokeMethod('setSoundEnabled', {'enabled': value});
-      setState(() {
-        _isSoundEnabled = value;
-      });
-    } on PlatformException catch (e) {
-      debugPrint("Failed to toggle sound: '\${e.message}'.");
-    }
+    await PlatformBridge.setSoundEnabled(value);
+    if (mounted) setState(() => _isSoundEnabled = value);
   }
 
   Future<void> _toggleHaptic(bool value) async {
-    try {
-      await platform.invokeMethod('setHapticEnabled', {'enabled': value});
-      setState(() {
-        _isHapticEnabled = value;
-      });
-    } on PlatformException catch (e) {
-      debugPrint("Failed to toggle haptic: '\${e.message}'.");
-    }
+    await PlatformBridge.setHapticEnabled(value);
+    if (mounted) setState(() => _isHapticEnabled = value);
   }
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Keypress Sound')),
+        appBar: AppBar(title: const Text('Keypress Sound & Haptics')),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Keypress Sound'),
+        title: const Text('Keypress Sound & Haptics'),
         centerTitle: true,
       ),
       body: Column(
         children: [
           SwitchListTile(
             title: const Text('Enable Keypress Sounds'),
-            subtitle: const Text('Play sound when typing'),
+            subtitle: const Text('Play audio feedback when typing'),
             value: _isSoundEnabled,
             secondary: const Icon(Icons.volume_up),
             onChanged: _toggleSound,
           ),
+          if (_isSoundEnabled)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  const Text('Volume'),
+                  Expanded(
+                    child: Slider(
+                      value: _soundVolume.clamp(0.1, 1.0),
+                      min: 0.1,
+                      max: 1.0,
+                      onChanged: (v) async {
+                        setState(() => _soundVolume = v);
+                        await PlatformBridge.updateSettings({'soundVolume': v});
+                      },
+                    ),
+                  ),
+                  Text('${(_soundVolume * 100).round()}%'),
+                ],
+              ),
+            ),
           SwitchListTile(
             title: const Text('Enable Haptic Feedback'),
-            subtitle: const Text('Vibrate when typing'),
+            subtitle: const Text('Vibrate on key presses'),
             value: _isHapticEnabled,
             secondary: const Icon(Icons.vibration),
             onChanged: _toggleHaptic,
           ),
+          if (_isHapticEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('Light')),
+                  ButtonSegment(value: 2, label: Text('Medium')),
+                  ButtonSegment(value: 3, label: Text('Strong')),
+                ],
+                selected: {_hapticStrength},
+                onSelectionChanged: (sel) async {
+                  final strength = sel.first;
+                  setState(() => _hapticStrength = strength);
+                  await PlatformBridge.updateSettings({'hapticStrength': strength});
+                },
+              ),
+            ),
           const Divider(height: 1),
           Expanded(
             child: ListView.separated(
@@ -147,10 +160,8 @@ class _SoundsScreenState extends State<SoundsScreen> {
               itemBuilder: (context, index) {
                 final sound = _sounds[index];
                 final isSelected = _currentSound == sound['id'];
-                
-                // If sound is disabled, make the list look disabled
                 final opacity = _isSoundEnabled ? 1.0 : 0.4;
-                
+
                 return Opacity(
                   opacity: opacity,
                   child: ListTile(
@@ -168,9 +179,7 @@ class _SoundsScreenState extends State<SoundsScreen> {
                     ),
                     title: Text(
                       sound['name']!,
-                      style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      ),
+                      style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal),
                     ),
                     trailing: isSelected
                         ? const Icon(Icons.check_circle, color: Colors.green)

@@ -1,30 +1,63 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
+import 'package:AIkeyboard/main.dart';
+import 'package:AIkeyboard/models/keyboard_settings.dart';
+import 'package:AIkeyboard/services/ai_service.dart';
+import 'package:AIkeyboard/services/gif_api_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:system_keyboard/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('HomeScreen renders setup steps and feature grid', (WidgetTester tester) async {
+    await tester.pumpWidget(const SystemKeyboardApp());
+    await tester.pumpAndSettle();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('Welcome to AIKeyboard'), findsOneWidget);
+    expect(find.text('Step 1: Enable Keyboard'), findsOneWidget);
+    expect(find.text('Step 2: Select Keyboard'), findsOneWidget);
+    expect(find.text('AI Smart Studio'), findsOneWidget);
+    expect(find.text('GIFs & Memes'), findsOneWidget);
+    expect(find.text('Themes & Layout'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  test('AiService offline grammar fix and sensitive data guard', () async {
+    const settings = KeyboardSettings(aiProvider: 'offline');
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    final grammar = await AiService.run(
+      mode: AiStudioMode.fixGrammar,
+      input: 'hey im going tommorow becuase i cant wait',
+      settings: settings,
+    );
+    expect(grammar.suggestions, isNotEmpty);
+    expect(grammar.suggestions.first, contains("I'm"));
+    expect(grammar.suggestions.first, contains('tomorrow'));
+    expect(grammar.suggestions.first, contains('because'));
+
+    final blocked = await AiService.run(
+      mode: AiStudioMode.rewriteTone,
+      input: 'my card is 4532 1234 5678 9012 cvv 123',
+      settings: settings,
+      option: 'Friendly',
+    );
+    expect(blocked.suggestions, isEmpty);
+    expect(blocked.statusNote, contains('Privacy Shield'));
+  });
+
+  test('GifApiService search matches curated funny and savage tags', () async {
+    const settings = KeyboardSettings();
+    final savage = await GifApiService.search('savage', settings);
+    expect(savage, isNotEmpty);
+    expect(savage.any((g) => g.category == 'Savage' || g.tags.contains('savage')), isTrue);
+  });
+
+  test('KeyboardSettings round-trip serialization', () {
+    const original = KeyboardSettings(
+      theme: 'cyberpunk',
+      keyboardHeightDp: 350.0,
+      incognitoMode: true,
+      swipeTypingEnabled: false,
+    );
+    final restored = KeyboardSettings.fromMap(original.toMap());
+    expect(restored.theme, 'cyberpunk');
+    expect(restored.keyboardHeightDp, 350.0);
+    expect(restored.incognitoMode, isTrue);
+    expect(restored.swipeTypingEnabled, isFalse);
   });
 }
