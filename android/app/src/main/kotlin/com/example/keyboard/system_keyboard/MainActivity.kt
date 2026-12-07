@@ -20,10 +20,23 @@ class MainActivity : FlutterActivity() {
     private val soundMap = mutableMapOf<String, Int>()
     private lateinit var prefs: KeyboardPreferences
 
+    private var prewarmHandwritingManager: HandwritingRecognizerManager? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = KeyboardPreferences(this)
         initSoundPool()
+        prewarmHandwritingManager = HandwritingRecognizerManager(this).also { mgr ->
+            mgr.ensureModelReady("en_IN", symbolMode = false) {}
+        }
+    }
+
+    override fun onDestroy() {
+        soundPool?.release()
+        soundPool = null
+        prewarmHandwritingManager?.close()
+        prewarmHandwritingManager = null
+        super.onDestroy()
     }
 
     private fun initSoundPool() {
@@ -51,20 +64,32 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "openKeyboardSettings" -> {
-                    startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                    result.success(true)
+                    try {
+                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_FAILED", e.message, null)
+                    }
                 }
                 "showInputMethodPicker" -> {
-                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                    imm.showInputMethodPicker()
-                    result.success(true)
+                    try {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        imm.showInputMethodPicker()
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("PICKER_FAILED", e.message, null)
+                    }
                 }
                 "getKeyboardStatus" -> {
-                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                    val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
-                    val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
-                    val selected = defaultIme.startsWith(packageName)
-                    result.success(mapOf("isEnabled" to enabled, "isSelected" to selected))
+                    try {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+                        val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
+                        val selected = defaultIme.startsWith(packageName)
+                        result.success(mapOf("isEnabled" to enabled, "isSelected" to selected))
+                    } catch (_: Throwable) {
+                        result.success(mapOf("isEnabled" to false, "isSelected" to false))
+                    }
                 }
                 "setTheme" -> {
                     val themeName = call.argument<String>("themeName") ?: "neon_cyan"

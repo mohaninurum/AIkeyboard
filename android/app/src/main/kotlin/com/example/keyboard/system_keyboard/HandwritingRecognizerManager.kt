@@ -1,7 +1,11 @@
 package com.example.keyboard.system_keyboard
 
+import android.content.Context
+import android.graphics.PointF
+import android.util.Log
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModel
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModelIdentifier
@@ -24,23 +28,40 @@ data class HandwritingModelStatus(
     val message: String
 )
 
-class HandwritingRecognizerManager {
+class HandwritingRecognizerManager(context: Context) {
 
-    private val remoteModelManager = RemoteModelManager.getInstance()
+    private val appContext: Context = context.applicationContext
+    private var cachedModelManager: RemoteModelManager? = null
     private val recognizers = mutableMapOf<String, DigitalInkRecognizer>()
     private val models = mutableMapOf<String, DigitalInkRecognitionModel>()
     private val downloadedTags = mutableSetOf<String>()
     private val downloadingTags = mutableSetOf<String>()
     private val failedTags = mutableSetOf<String>()
+    private val pendingDownloadListeners = mutableListOf<() -> Unit>()
+
+    private fun getModelManager(): RemoteModelManager? {
+        cachedModelManager?.let { return it }
+        return try {
+            try {
+                MlKitContext.initializeIfNeeded(appContext)
+            } catch (_: Throwable) {
+                // Already initialized by MlKitInitProvider
+            }
+            RemoteModelManager.getInstance().also { cachedModelManager = it }
+        } catch (t: Throwable) {
+            Log.e("AIKeyboardHW", "RemoteModelManager init failed", t)
+            null
+        }
+    }
 
     fun resolveLanguageTags(activeLanguage: String, symbolMode: Boolean): List<String> {
         if (symbolMode) {
-            return listOf("en-IN", "en")
+            return listOf("en", "en-IN")
         }
         return when (activeLanguage) {
             "hi_IN" -> listOf("hi")
-            "hinglish" -> listOf("hi-Latn", "en-IN", "en")
-            else -> listOf("en-IN", "en")
+            "hinglish" -> listOf("hi-Latn", "en")
+            else -> listOf("en", "en-IN")
         }
     }
 
@@ -69,6 +90,14 @@ class HandwritingRecognizerManager {
         tryTagsSequentially(candidateTags, 0, activeLanguage, symbolMode, onStatus)
     }
 
+    private fun notifyPendingListeners() {
+        val copy = pendingDownloadListeners.toList()
+        pendingDownloadListeners.clear()
+        for (cb in copy) {
+            cb()
+        }
+    }
+
     private fun tryTagsSequentially(
         tags: List<String>,
         index: Int,
@@ -83,9 +112,9 @@ class HandwritingRecognizerManager {
                     state = if (failedTags.isNotEmpty()) HandwritingModelState.NEEDS_NETWORK else HandwritingModelState.UNSUPPORTED,
                     activeTag = tags.firstOrNull() ?: "en",
                     message = if (failedTags.isNotEmpty()) {
-                        "$label handwriting model needs internet once to download (tap Retry)"
+                        "$label model offline • Basic char fallback active (tap Retry with internet)"
                     } else {
-                        "$label handwriting model unavailable on this device"
+                        "$label model unavailable • Basic char fallback active"
                     }
                 )
             )
@@ -110,7 +139,19 @@ class HandwritingRecognizerManager {
             return
         }
 
-        remoteModelManager.isModelDownloaded(model)
+        val modelManager = getModelManager()
+        if (modelManager == null) {
+            onStatus(
+                HandwritingModelStatus(
+                    state = HandwritingModelState.UNSUPPORTED,
+                    activeTag = tag,
+                    message = "Offline fallback active (write single chars/digits)"
+                )
+            )
+            return
+        }
+
+        modelManager.isModelDownloaded(model)
             .addOnSuccessListener { isDownloaded ->
                 if (isDownloaded) {
                     downloadedTags.add(tag)
@@ -122,12 +163,13 @@ class HandwritingRecognizerManager {
                             message = readyMessage(tag, activeLanguage, symbolMode)
                         )
                     )
+                    notifyPendingListeners()
                 } else if (downloadingTags.contains(tag)) {
                     onStatus(
                         HandwritingModelStatus(
                             state = HandwritingModelState.DOWNLOADING,
                             activeTag = tag,
-                            message = "Downloading ${languageLabel(activeLanguage, symbolMode)} ($tag) model..."
+                            message = "Downloading ${languageLabel(activeLanguage, symbolMode)} ($tag)… offline fallback ready"
                         )
                     )
                 } else {
@@ -136,11 +178,11 @@ class HandwritingRecognizerManager {
                         HandwritingModelStatus(
                             state = HandwritingModelState.DOWNLOADING,
                             activeTag = tag,
-                            message = "Downloading ${languageLabel(activeLanguage, symbolMode)} ($tag) model..."
+                            message = "Downloading ${languageLabel(activeLanguage, symbolMode)} ($tag)… offline fallback ready"
                         )
                     )
                     val conditions = DownloadConditions.Builder().build()
-                    remoteModelManager.download(model, conditions)
+                    modelManager.download(model, conditions)
                         .addOnSuccessListener {
                             downloadingTags.remove(tag)
                             downloadedTags.add(tag)
@@ -152,80 +194,110 @@ class HandwritingRecognizerManager {
                                     message = readyMessage(tag, activeLanguage, symbolMode)
                                 )
                             )
+                            notifyPendingListeners()
                         }
-                        .addOnFailureListener {
+                        .addOnFailureListener { err ->
+                            Log.w("AIKeyboardHW", "Download failed for $tag: ${err.localizedMessage}")
                             downloadingTags.remove(tag)
                             failedTags.add(tag)
                             tryTagsSequentially(tags, index + 1, activeLanguage, symbolMode, onStatus)
                         }
                 }
             }
-            .addOnFailureListener {
+            .addOnFailureListener { err ->
+                Log.w("AIKeyboardHW", "isModelDownloaded failed for $tag: ${err.localizedMessage}")
                 tryTagsSequentially(tags, index + 1, activeLanguage, symbolMode, onStatus)
             }
     }
 
     fun recognize(
         ink: Ink,
+        rawStrokes: List<List<PointF>>,
         activeLanguage: String,
         symbolMode: Boolean,
         preContext: String,
         writingWidth: Float,
         writingHeight: Float,
-        onResult: (candidates: List<String>, usedTag: String) -> Unit,
+        onResult: (candidates: List<String>, usedTag: String, isOfflineFallback: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
         if (ink.strokes.isEmpty()) {
-            onResult(emptyList(), "")
+            onResult(emptyList(), "", false)
             return
         }
 
         val tags = resolveLanguageTags(activeLanguage, symbolMode)
         val readyTag = tags.firstOrNull { downloadedTags.contains(it) && getOrBuildModel(it) != null }
-        if (readyTag == null) {
-            ensureModelReady(activeLanguage, symbolMode) { status ->
-                if (status.state == HandwritingModelState.READY) {
-                    runRecognitionWithTag(ink, status.activeTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
-                } else {
-                    onError(status.message)
-                }
-            }
+        if (readyTag != null) {
+            runRecognitionWithTag(ink, rawStrokes, readyTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
             return
         }
 
-        runRecognitionWithTag(ink, readyTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+        // Immediate offline fallback while checking/downloading ML Kit model so text still appears right away!
+        if (activeLanguage != "hi_IN") {
+            val localCandidates = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode)
+            if (localCandidates.isNotEmpty()) {
+                onResult(localCandidates, "offline", true)
+            }
+        }
+
+        // Also queue automatic ML Kit re-recognition once the download/check finishes
+        pendingDownloadListeners.clear()
+        pendingDownloadListeners.add {
+            val freshReady = resolveLanguageTags(activeLanguage, symbolMode)
+                .firstOrNull { downloadedTags.contains(it) && getOrBuildModel(it) != null }
+            if (freshReady != null) {
+                runRecognitionWithTag(ink, rawStrokes, freshReady, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+            }
+        }
+
+        ensureModelReady(activeLanguage, symbolMode) { status ->
+            if (status.state == HandwritingModelState.READY) {
+                runRecognitionWithTag(ink, rawStrokes, status.activeTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+            } else if (activeLanguage == "hi_IN") {
+                onError(status.message)
+            }
+        }
     }
 
     private fun runRecognitionWithTag(
         ink: Ink,
+        rawStrokes: List<List<PointF>>,
         tag: String,
         symbolMode: Boolean,
         preContext: String,
         writingWidth: Float,
         writingHeight: Float,
-        onResult: (candidates: List<String>, usedTag: String) -> Unit,
+        onResult: (candidates: List<String>, usedTag: String, isOfflineFallback: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
         val model = getOrBuildModel(tag) ?: run {
             onError("Handwriting model unavailable")
             return
         }
-        val recognizer = recognizers.getOrPut(tag) {
-            DigitalInkRecognition.getClient(
-                DigitalInkRecognizerOptions.builder(model).build()
-            )
-        }
-        val context = RecognitionContext.builder()
-            .setPreContext(preContext.takeLast(20))
-            .setWritingArea(
-                WritingArea(
-                    writingWidth.coerceAtLeast(100f),
-                    writingHeight.coerceAtLeast(100f)
+        val recognizer = try {
+            recognizers.getOrPut(tag) {
+                DigitalInkRecognition.getClient(
+                    DigitalInkRecognizerOptions.builder(model).build()
                 )
-            )
-            .build()
+            }
+        } catch (t: Throwable) {
+            Log.e("AIKeyboardHW", "DigitalInkRecognition.getClient failed", t)
+            onError(t.localizedMessage ?: "Handwriting recognizer unavailable")
+            return
+        }
 
-        recognizer.recognize(ink, context)
+        val recognizeTask = if (writingWidth > 50f && writingHeight > 50f) {
+            val ctx = RecognitionContext.builder()
+                .setPreContext(preContext.takeLast(20))
+                .setWritingArea(WritingArea(writingWidth, writingHeight))
+                .build()
+            recognizer.recognize(ink, ctx)
+        } else {
+            recognizer.recognize(ink)
+        }
+
+        recognizeTask
             .addOnSuccessListener { result ->
                 val raw = result.candidates.mapNotNull { candidate ->
                     val text = candidate.text.trim()
@@ -241,14 +313,23 @@ class HandwritingRecognizerManager {
                 } else {
                     raw.take(6)
                 }
-                onResult(ranked, tag)
+                if (ranked.isNotEmpty()) {
+                    onResult(ranked, tag, false)
+                }
             }
             .addOnFailureListener { err ->
-                onError(err.localizedMessage ?: "Recognition failed")
+                Log.w("AIKeyboardHW", "recognize failed ($tag): ${err.localizedMessage}")
+                val fallback = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode)
+                if (fallback.isNotEmpty()) {
+                    onResult(fallback, "offline", true)
+                } else {
+                    onError(err.localizedMessage ?: "Recognition failed")
+                }
             }
     }
 
     fun close() {
+        pendingDownloadListeners.clear()
         for (client in recognizers.values) {
             try {
                 client.close()
@@ -271,9 +352,9 @@ class HandwritingRecognizerManager {
         if (symbolMode) return "123 & Symbols Ready • Draw digits or punctuation"
         return when {
             activeLanguage == "hinglish" && tag == "hi-Latn" -> "Hinglish (hi-Latn) Ready • Write naturally"
-            activeLanguage == "hinglish" -> "Hinglish (EN fallback) Ready • Smart Hindi suggestions"
+            activeLanguage == "hinglish" -> "Hinglish (EN) Ready • Smart Hindi suggestions"
             activeLanguage == "hi_IN" -> "हिन्दी Handwriting Ready • देवनागरी में लिखें"
-            else -> "English Handwriting Ready • Write letters, numbers or symbols"
+            else -> "English Handwriting Ready • Write letters, words or numbers"
         }
     }
 }

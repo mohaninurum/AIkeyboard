@@ -44,33 +44,38 @@ object KeyboardThemeRenderer {
     private var cachedBgBitmap: Bitmap? = null
 
     private fun loadCachedBackgroundBitmap(path: String): Bitmap? {
-        val file = File(path)
-        if (!file.exists()) {
-            cachedBgPath = null
-            cachedBgBitmap = null
-            return null
+        return try {
+            val file = File(path)
+            if (!file.exists()) {
+                cachedBgPath = null
+                cachedBgBitmap = null
+                return null
+            }
+            val mod = file.lastModified()
+            if (cachedBgPath == path && cachedBgModTime == mod && cachedBgBitmap?.isRecycled == false) {
+                return cachedBgBitmap
+            }
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+            var sample = 1
+            while (boundsOpts.outWidth / sample > 1440 || boundsOpts.outHeight / sample > 1080) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            if (bmp != null) {
+                cachedBgPath = path
+                cachedBgModTime = mod
+                cachedBgBitmap = bmp
+            }
+            bmp
+        } catch (_: Throwable) {
+            null
         }
-        val mod = file.lastModified()
-        if (cachedBgPath == path && cachedBgModTime == mod && cachedBgBitmap?.isRecycled == false) {
-            return cachedBgBitmap
-        }
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
-        var sample = 1
-        while (boundsOpts.outWidth / sample > 1440 || boundsOpts.outHeight / sample > 1080) {
-            sample *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
-        if (bmp != null) {
-            cachedBgPath = path
-            cachedBgModTime = mod
-            cachedBgBitmap = bmp
-        }
-        return bmp
     }
 
     fun resolve(config: KeyboardConfig): ResolvedTheme {
@@ -308,7 +313,6 @@ private class PastelDreamBackgroundDrawable : Drawable() {
         if (w <= 0 || h <= 0) return
 
         if (cachedBitmap == null || cachedW != w || cachedH != h) {
-            cachedBitmap?.recycle()
             cachedBitmap = renderBackdrop(w, h)
             cachedW = w
             cachedH = h

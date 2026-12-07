@@ -115,8 +115,8 @@ class KeyboardService : InputMethodService() {
             val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
             if (PrivacyGuard.isSensitiveClip(clip.description, text)) return
             prefs.addClipboardText(text)
-        } catch (_: Exception) {
-            // Ignore restricted background clipboard reads on Android 10+
+        } catch (_: Throwable) {
+            // Ignore restricted background clipboard reads on Android 10-16
         }
     }
 
@@ -275,6 +275,7 @@ class KeyboardService : InputMethodService() {
 
     private fun checkSuggestions(ic: InputConnection) {
         if (!this::keyboardView.isInitialized) return
+        if (handwritingComposingActive) return
         if (PrivacyGuard.isPasswordOrSensitiveField(currentInputEditorInfo) ||
             keyboardView.inputFieldType == ComposeKeyboardView.InputFieldType.PASSWORD
         ) {
@@ -489,6 +490,24 @@ class KeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
         updateCapsState(ic)
+    }
+
+    fun applyHindiMatra(base: String, combined: String) {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(16, 0)?.toString() ?: ""
+        if (base.isNotEmpty() && before.endsWith(base)) {
+            ic.deleteSurroundingText(base.length, 0)
+        }
+        ic.commitText(combined, 1)
+        lastSuggestionKey = null
+        checkSuggestions(ic)
+    }
+
+    fun moveCursor(delta: Int) {
+        val ic = currentInputConnection ?: return
+        val code = if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
     fun getCurrentTextForAi(): String {

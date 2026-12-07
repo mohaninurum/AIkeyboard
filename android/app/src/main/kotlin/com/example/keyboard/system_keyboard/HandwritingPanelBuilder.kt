@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -93,6 +94,27 @@ object HandwritingPanelBuilder {
             )
         }
 
+        val previewChip = TextView(context).apply {
+            text = ""
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(theme.glowColor)
+            background = KeyboardThemeRenderer.createPillDrawable(
+                theme.chipBg,
+                theme.glowColor,
+                dp(context, 10).toFloat()
+            )
+            setPadding(dp(context, 10), dp(context, 3), dp(context, 10), dp(context, 3))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                setMargins(dp(context, 10), dp(context, 26), 0, 0)
+            }
+        }
+
         val retryBtn = TextView(context).apply {
             text = "↻ Retry Download"
             textSize = 11f
@@ -108,9 +130,9 @@ object HandwritingPanelBuilder {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
+                Gravity.BOTTOM or Gravity.END
             ).apply {
-                setMargins(dp(context, 10), dp(context, 28), 0, 0)
+                setMargins(0, 0, dp(context, 8), dp(context, 8))
             }
         }
 
@@ -127,6 +149,7 @@ object HandwritingPanelBuilder {
             val canvas = canvasViewRef ?: return
             val ink = canvas.buildInk()
             if (ink.strokes.isEmpty()) {
+                previewChip.visibility = View.GONE
                 if (state.hasPendingComposing) {
                     state.hasPendingComposing = false
                     host.onHandwritingCancelComposing()
@@ -138,23 +161,29 @@ object HandwritingPanelBuilder {
             }
 
             val preContext = host.getHandwritingPreContext()
+            val canvasW = if (canvas.width > 0) canvas.width.toFloat() else context.resources.displayMetrics.widthPixels.toFloat()
+            val canvasH = if (canvas.height > 0) canvas.height.toFloat() else dp(context, 180).toFloat()
             host.handwritingManager.recognize(
                 ink = ink,
+                rawStrokes = canvas.getRawStrokes(),
                 activeLanguage = config.activeLanguage,
                 symbolMode = state.symbolMode,
                 preContext = preContext,
-                writingWidth = canvas.width.toFloat(),
-                writingHeight = canvas.height.toFloat(),
-                onResult = { candidates, _ ->
+                writingWidth = canvasW,
+                writingHeight = canvasH,
+                onResult = { candidates, _, isOfflineFallback ->
                     if (!canvas.hasStrokes()) return@recognize
                     val top = candidates.firstOrNull() ?: return@recognize
                     state.hasPendingComposing = true
+                    previewChip.text = if (isOfflineFallback) "✍ $top (offline)" else "✍ $top"
+                    previewChip.visibility = View.VISIBLE
                     host.onHandwritingStrokesRecognized(top, candidates)
 
                     autoCommitRunnable?.let { mainHandler.removeCallbacks(it) }
                     autoCommitRunnable = Runnable {
                         if (state.hasPendingComposing && canvas.hasStrokes()) {
                             state.hasPendingComposing = false
+                            previewChip.visibility = View.GONE
                             host.onHandwritingFinalize(addSpace = false)
                             canvas.clearAll()
                         }
@@ -180,6 +209,7 @@ object HandwritingPanelBuilder {
             if (canvas.hasStrokes()) {
                 runRecognitionNow()
             } else {
+                previewChip.visibility = View.GONE
                 state.hasPendingComposing = false
                 host.onHandwritingCancelComposing()
                 if (state.symbolMode) {
@@ -192,6 +222,7 @@ object HandwritingPanelBuilder {
             val canvas = canvasViewRef ?: return
             cancelPendingTimers()
             canvas.clearAll()
+            previewChip.visibility = View.GONE
             if (state.hasPendingComposing) {
                 state.hasPendingComposing = false
                 host.onHandwritingCancelComposing()
@@ -204,6 +235,7 @@ object HandwritingPanelBuilder {
         fun commitAndClearCanvas(addSpace: Boolean) {
             val canvas = canvasViewRef
             cancelPendingTimers()
+            previewChip.visibility = View.GONE
             if (state.hasPendingComposing) {
                 state.hasPendingComposing = false
                 host.onHandwritingFinalize(addSpace = addSpace)
@@ -241,6 +273,7 @@ object HandwritingPanelBuilder {
 
         padFrame.addView(canvasView)
         padFrame.addView(statusView)
+        padFrame.addView(previewChip)
         padFrame.addView(retryBtn)
 
         // Floating top-right action bar: Undo | Clear | Commit
@@ -486,12 +519,14 @@ class HandwritingCanvasView(
     private data class StrokeRecord(
         val path: Path,
         val mlKitStroke: Ink.Stroke,
+        val rawPoints: List<PointF>,
         val isStylus: Boolean
     )
 
     private val strokes = mutableListOf<StrokeRecord>()
     private var activePath: Path? = null
     private var activeStrokeBuilder: Ink.Stroke.Builder? = null
+    private var activeRawPoints: MutableList<PointF>? = null
     private var activeIsStylus = false
     private var lastX = 0f
     private var lastY = 0f
@@ -544,6 +579,7 @@ class HandwritingCanvasView(
                 activeStrokeBuilder = Ink.Stroke.builder().apply {
                     addPoint(Ink.Point.create(x, y, t))
                 }
+                activeRawPoints = mutableListOf(PointF(x, y))
                 lastX = x
                 lastY = y
                 invalidate()
@@ -556,6 +592,7 @@ class HandwritingCanvasView(
                 val midY = (lastY + y) * 0.5f
                 path.quadTo(lastX, lastY, midX, midY)
                 builder.addPoint(Ink.Point.create(x, y, t))
+                activeRawPoints?.add(PointF(x, y))
                 lastX = x
                 lastY = y
                 invalidate()
@@ -564,13 +601,16 @@ class HandwritingCanvasView(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val path = activePath
                 val builder = activeStrokeBuilder
-                if (path != null && builder != null) {
+                val pts = activeRawPoints
+                if (path != null && builder != null && pts != null) {
                     path.lineTo(x, y)
                     builder.addPoint(Ink.Point.create(x, y, t))
-                    strokes.add(StrokeRecord(path, builder.build(), activeIsStylus))
+                    pts.add(PointF(x, y))
+                    strokes.add(StrokeRecord(path, builder.build(), pts, activeIsStylus))
                 }
                 activePath = null
                 activeStrokeBuilder = null
+                activeRawPoints = null
                 invalidate()
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
                     onStrokeCompleted()
@@ -624,8 +664,11 @@ class HandwritingCanvasView(
         strokes.clear()
         activePath = null
         activeStrokeBuilder = null
+        activeRawPoints = null
         invalidate()
     }
+
+    fun getRawStrokes(): List<List<PointF>> = strokes.map { it.rawPoints }
 
     fun buildInk(): Ink {
         val builder = Ink.builder()
