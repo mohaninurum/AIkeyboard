@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:path_provider/path_provider.dart';
+import '../l10n/app_localizations.dart';
 
 class KeyboardImageCropScreen extends StatefulWidget {
   final Uint8List imageBytes;
@@ -61,7 +62,7 @@ class _KeyboardImageCropScreenState extends State<KeyboardImageCropScreen> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to crop image: $e')),
+        SnackBar(content: Text(AppL10n.cropFailed(e))),
       );
     }
   }
@@ -71,11 +72,11 @@ class _KeyboardImageCropScreenState extends State<KeyboardImageCropScreen> {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Crop for Keyboard'),
+        title: Text(AppL10n.cropTitle),
         actions: [
           TextButton(
             onPressed: _saving ? null : () => _transformCtrl.value = Matrix4.identity(),
-            child: const Text('Reset'),
+            child: Text(AppL10n.reset),
           ),
           FilledButton(
             onPressed: _saving ? null : _exportCrop,
@@ -85,7 +86,7 @@ class _KeyboardImageCropScreenState extends State<KeyboardImageCropScreen> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Done'),
+                : Text(AppL10n.done),
           ),
           const SizedBox(width: 12),
         ],
@@ -95,7 +96,7 @@ class _KeyboardImageCropScreenState extends State<KeyboardImageCropScreen> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              'Pinch to zoom and drag to fit your photo inside the keyboard area.',
+              AppL10n.cropGuide,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),

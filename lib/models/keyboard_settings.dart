@@ -59,6 +59,8 @@ class KeyboardSettings {
   final bool aiCloudEnabled;
   final bool clipboardCaptureEnabled;
   final bool learnFromTyping;
+  final String appLanguage;
+  final bool appLanguageChosen;
 
   const KeyboardSettings({
     this.theme = 'default_standard',
@@ -119,6 +121,8 @@ class KeyboardSettings {
     this.aiCloudEnabled = true,
     this.clipboardCaptureEnabled = true,
     this.learnFromTyping = true,
+    this.appLanguage = 'en',
+    this.appLanguageChosen = false,
   });
 
   factory KeyboardSettings.fromMap(Map<String, dynamic> m) {
@@ -189,6 +193,8 @@ class KeyboardSettings {
       aiCloudEnabled: toB(m['aiCloudEnabled'], true),
       clipboardCaptureEnabled: toB(m['clipboardCaptureEnabled'], true),
       learnFromTyping: toB(m['learnFromTyping'], true),
+      appLanguage: toS(m['appLanguage'], 'en'),
+      appLanguageChosen: toB(m['appLanguageChosen'], false),
     );
   }
 
@@ -251,6 +257,8 @@ class KeyboardSettings {
         'aiCloudEnabled': aiCloudEnabled,
         'clipboardCaptureEnabled': clipboardCaptureEnabled,
         'learnFromTyping': learnFromTyping,
+        'appLanguage': appLanguage,
+        'appLanguageChosen': appLanguageChosen,
       };
 
   KeyboardSettings copyWith({
@@ -312,6 +320,8 @@ class KeyboardSettings {
     bool? aiCloudEnabled,
     bool? clipboardCaptureEnabled,
     bool? learnFromTyping,
+    String? appLanguage,
+    bool? appLanguageChosen,
   }) {
     return KeyboardSettings(
       theme: theme ?? this.theme,
@@ -372,6 +382,8 @@ class KeyboardSettings {
       aiCloudEnabled: aiCloudEnabled ?? this.aiCloudEnabled,
       clipboardCaptureEnabled: clipboardCaptureEnabled ?? this.clipboardCaptureEnabled,
       learnFromTyping: learnFromTyping ?? this.learnFromTyping,
+      appLanguage: appLanguage ?? this.appLanguage,
+      appLanguageChosen: appLanguageChosen ?? this.appLanguageChosen,
     );
   }
 }

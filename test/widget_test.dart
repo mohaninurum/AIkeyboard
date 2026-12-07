@@ -1,3 +1,4 @@
+import 'package:AIkeyboard/l10n/app_localizations.dart';
 import 'package:AIkeyboard/main.dart';
 import 'package:AIkeyboard/models/keyboard_settings.dart';
 import 'package:AIkeyboard/services/ai_service.dart';
@@ -6,18 +7,53 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('HomeScreen renders setup steps and feature grid', (WidgetTester tester) async {
-    await tester.pumpWidget(const SystemKeyboardApp());
+    AppLocaleController.instance.setLanguageForTest('en');
+    await tester.pumpWidget(const SystemKeyboardApp(showSplash: false));
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome to AIKeyboard'), findsOneWidget);
+    expect(find.text('Welcome to Smart Keyboard'), findsOneWidget);
+    expect(find.text('Keyboard Enabled'), findsNothing);
+    expect(find.text('Not Enabled'), findsNothing);
+    expect(find.text('Active Default'), findsNothing);
+    expect(find.text('Not Selected'), findsNothing);
     expect(find.text('Step 1: Enable Keyboard'), findsOneWidget);
     expect(find.text('Step 2: Select Keyboard'), findsOneWidget);
     expect(find.text('Themes & Layout'), findsOneWidget);
     expect(find.text('Sounds & Haptics'), findsOneWidget);
+    expect(find.text('Test your keyboard (text, emojis & GIFs)'), findsNothing);
     expect(find.byTooltip('AI Smart Studio'), findsNothing);
+    expect(find.byTooltip('App Language'), findsOneWidget);
     expect(find.byTooltip('Privacy Controls'), findsOneWidget);
     expect(find.byTooltip('Themes & Layout'), findsOneWidget);
     expect(find.byTooltip('Sounds & Haptics'), findsOneWidget);
+  });
+
+  testWidgets('Splash navigates to LanguageSelectionScreen and switches English/Hindi', (WidgetTester tester) async {
+    AppLocaleController.instance.setLanguageForTest('en');
+    addTearDown(() => AppLocaleController.instance.setLanguageForTest('en'));
+
+    await tester.pumpWidget(const SystemKeyboardApp(showSplash: true));
+    expect(find.text('Smart Keyboard'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose Language / भाषा चुनें'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+    expect(find.text('हिन्दी (Hindi)'), findsOneWidget);
+    expect(find.text('Continue to Smart Keyboard'), findsOneWidget);
+
+    await tester.tap(find.text('हिन्दी (Hindi)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('अपनी पसंदीदा ऐप भाषा चुनें (English डिफ़ॉल्ट है)'), findsOneWidget);
+    expect(find.text('Smart Keyboard में आगे बढ़ें'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Smart Keyboard में आगे बढ़ें'));
+    await tester.tap(find.text('Smart Keyboard में आगे बढ़ें'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Smart Keyboard में आपका स्वागत है'), findsOneWidget);
   });
 
   test('AiService offline grammar fix and sensitive data guard', () async {
@@ -61,6 +97,8 @@ void main() {
       keyboardHeightDp: 350.0,
       incognitoMode: true,
       swipeTypingEnabled: false,
+      appLanguage: 'hi',
+      appLanguageChosen: true,
     );
     final restored = KeyboardSettings.fromMap(original.toMap());
     expect(restored.theme, 'cyberpunk');
@@ -72,5 +110,7 @@ void main() {
     expect(restored.keyboardHeightDp, 350.0);
     expect(restored.incognitoMode, isTrue);
     expect(restored.swipeTypingEnabled, isFalse);
+    expect(restored.appLanguage, 'hi');
+    expect(restored.appLanguageChosen, isTrue);
   });
 }

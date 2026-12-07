@@ -486,6 +486,10 @@ class KeyboardService : InputMethodService() {
         return base.takeLast(20)
     }
 
+    fun getHandwritingVocabulary(): List<String> {
+        return typingEngine.activeVocabulary(prefs.getConfig().activeLanguage)
+    }
+
     fun insertText(text: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)

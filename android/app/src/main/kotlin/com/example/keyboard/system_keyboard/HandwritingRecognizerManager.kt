@@ -112,9 +112,9 @@ class HandwritingRecognizerManager(context: Context) {
                     state = if (failedTags.isNotEmpty()) HandwritingModelState.NEEDS_NETWORK else HandwritingModelState.UNSUPPORTED,
                     activeTag = tags.firstOrNull() ?: "en",
                     message = if (failedTags.isNotEmpty()) {
-                        "$label model offline • Basic char fallback active (tap Retry with internet)"
+                        "Offline Word Mode • Connect internet once for Neural AI + हिन्दी"
                     } else {
-                        "$label model unavailable • Basic char fallback active"
+                        "Offline Word Mode • Basic English recognition active"
                     }
                 )
             )
@@ -218,6 +218,7 @@ class HandwritingRecognizerManager(context: Context) {
         preContext: String,
         writingWidth: Float,
         writingHeight: Float,
+        vocabulary: List<String> = emptyList(),
         onResult: (candidates: List<String>, usedTag: String, isOfflineFallback: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -229,13 +230,13 @@ class HandwritingRecognizerManager(context: Context) {
         val tags = resolveLanguageTags(activeLanguage, symbolMode)
         val readyTag = tags.firstOrNull { downloadedTags.contains(it) && getOrBuildModel(it) != null }
         if (readyTag != null) {
-            runRecognitionWithTag(ink, rawStrokes, readyTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+            runRecognitionWithTag(ink, rawStrokes, readyTag, symbolMode, preContext, writingWidth, writingHeight, vocabulary, onResult, onError)
             return
         }
 
-        // Immediate offline fallback while checking/downloading ML Kit model so text still appears right away!
+        // Immediate offline multi-char fallback while ML Kit downloads or offline!
         if (activeLanguage != "hi_IN") {
-            val localCandidates = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode)
+            val localCandidates = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode, vocabulary)
             if (localCandidates.isNotEmpty()) {
                 onResult(localCandidates, "offline", true)
             }
@@ -247,13 +248,13 @@ class HandwritingRecognizerManager(context: Context) {
             val freshReady = resolveLanguageTags(activeLanguage, symbolMode)
                 .firstOrNull { downloadedTags.contains(it) && getOrBuildModel(it) != null }
             if (freshReady != null) {
-                runRecognitionWithTag(ink, rawStrokes, freshReady, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+                runRecognitionWithTag(ink, rawStrokes, freshReady, symbolMode, preContext, writingWidth, writingHeight, vocabulary, onResult, onError)
             }
         }
 
         ensureModelReady(activeLanguage, symbolMode) { status ->
             if (status.state == HandwritingModelState.READY) {
-                runRecognitionWithTag(ink, rawStrokes, status.activeTag, symbolMode, preContext, writingWidth, writingHeight, onResult, onError)
+                runRecognitionWithTag(ink, rawStrokes, status.activeTag, symbolMode, preContext, writingWidth, writingHeight, vocabulary, onResult, onError)
             } else if (activeLanguage == "hi_IN") {
                 onError(status.message)
             }
@@ -268,6 +269,7 @@ class HandwritingRecognizerManager(context: Context) {
         preContext: String,
         writingWidth: Float,
         writingHeight: Float,
+        vocabulary: List<String>,
         onResult: (candidates: List<String>, usedTag: String, isOfflineFallback: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -319,7 +321,7 @@ class HandwritingRecognizerManager(context: Context) {
             }
             .addOnFailureListener { err ->
                 Log.w("AIKeyboardHW", "recognize failed ($tag): ${err.localizedMessage}")
-                val fallback = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode)
+                val fallback = LocalStrokeFallbackRecognizer.recognize(rawStrokes, symbolMode, vocabulary)
                 if (fallback.isNotEmpty()) {
                     onResult(fallback, "offline", true)
                 } else {

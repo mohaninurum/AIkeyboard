@@ -26,6 +26,7 @@ interface HandwritingHost : KeyboardPanelHost {
     fun onHandwritingFinalize(addSpace: Boolean)
     fun onHandwritingCancelComposing()
     fun getHandwritingPreContext(): String
+    fun getHandwritingVocabulary(): List<String>
     fun onHandwritingBackspaceKey()
     fun onHandwritingEnterKey()
     fun showNumberSymbolSuggestions()
@@ -171,6 +172,7 @@ object HandwritingPanelBuilder {
                 preContext = preContext,
                 writingWidth = canvasW,
                 writingHeight = canvasH,
+                vocabulary = host.getHandwritingVocabulary(),
                 onResult = { candidates, _, isOfflineFallback ->
                     if (!canvas.hasStrokes()) return@recognize
                     val top = candidates.firstOrNull() ?: return@recognize
@@ -188,7 +190,7 @@ object HandwritingPanelBuilder {
                             canvas.clearAll()
                         }
                     }
-                    mainHandler.postDelayed(autoCommitRunnable!!, 1900L)
+                    mainHandler.postDelayed(autoCommitRunnable!!, 3200L)
                 },
                 onError = { errMsg ->
                     statusView.text = errMsg

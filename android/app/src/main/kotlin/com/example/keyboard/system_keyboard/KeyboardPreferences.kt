@@ -77,7 +77,9 @@ data class KeyboardConfig(
     val incognitoMode: Boolean,
     val aiCloudEnabled: Boolean,
     val clipboardCaptureEnabled: Boolean,
-    val learnFromTyping: Boolean
+    val learnFromTyping: Boolean,
+    val appLanguage: String,
+    val appLanguageChosen: Boolean
 )
 
 class KeyboardPreferences(private val context: Context) {
@@ -183,7 +185,9 @@ class KeyboardPreferences(private val context: Context) {
             incognitoMode = prefs.getBoolean("incognitoMode", false),
             aiCloudEnabled = prefs.getBoolean("aiCloudEnabled", true),
             clipboardCaptureEnabled = prefs.getBoolean("clipboardCaptureEnabled", true),
-            learnFromTyping = prefs.getBoolean("learnFromTyping", true)
+            learnFromTyping = prefs.getBoolean("learnFromTyping", true),
+            appLanguage = prefs.getString("appLanguage", "en") ?: "en",
+            appLanguageChosen = prefs.getBoolean("appLanguageChosen", false)
         )
         cachedConfig = cfg
         return cfg
@@ -249,7 +253,9 @@ class KeyboardPreferences(private val context: Context) {
             "incognitoMode" to c.incognitoMode,
             "aiCloudEnabled" to c.aiCloudEnabled,
             "clipboardCaptureEnabled" to c.clipboardCaptureEnabled,
-            "learnFromTyping" to c.learnFromTyping
+            "learnFromTyping" to c.learnFromTyping,
+            "appLanguage" to c.appLanguage,
+            "appLanguageChosen" to c.appLanguageChosen
         )
     }
 
@@ -521,7 +527,7 @@ class KeyboardPreferences(private val context: Context) {
                 "/ty" to "Thank you so much! 🙏",
                 "/brb" to "Be right back in a few minutes!",
                 "/addr" to "Let me share my location shortly.",
-                "/mail" to "Best regards,\nSent via AIKeyboard"
+                "/mail" to "Best regards,\nSent via Smart Keyboard"
             )
         } else {
             try {

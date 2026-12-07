@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'data/theme_presets.dart';
 import 'models/keyboard_settings.dart';
+import 'l10n/app_localizations.dart';
 import 'screens/image_crop_screen.dart';
 import 'services/platform_bridge.dart';
 
@@ -102,7 +103,10 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
       );
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${preset.name} theme applied!'), duration: const Duration(seconds: 1)),
+      SnackBar(
+        content: Text(AppL10n.themeApplied(AppL10n.presetName(preset.id, preset.name))),
+        duration: const Duration(seconds: 1),
+      ),
     );
   }
 
@@ -126,7 +130,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
     await _saveCustom(reset);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Neon Wave style & colors reset to default!')),
+      SnackBar(content: Text(AppL10n.neonResetMsg)),
     );
   }
 
@@ -161,7 +165,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
     await _saveCustom(reset);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Custom Studio reset to default (Neon Wave preserved)!')),
+      SnackBar(content: Text(AppL10n.customResetMsg)),
     );
   }
 
@@ -240,7 +244,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
       await _saveCustom(_settings.copyWith(customBgImagePath: savedPath, useCustomTheme: true));
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cropped keyboard background applied!')),
+        SnackBar(content: Text(AppL10n.croppedAppliedMsg)),
       );
     }
   }
@@ -254,14 +258,14 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Themes & Layout Studio'),
+        title: Text(AppL10n.themesStudioTitle),
         centerTitle: true,
         bottom: TabBar(
           controller: _tabController,
-          tabs: const [
-            Tab(icon: Icon(Icons.palette_outlined), text: 'Presets'),
-            Tab(icon: Icon(Icons.waves), text: 'Neon Wave'),
-            Tab(icon: Icon(Icons.tune), text: 'Custom Studio'),
+          tabs: [
+            Tab(icon: const Icon(Icons.palette_outlined), text: AppL10n.tabPresets),
+            Tab(icon: const Icon(Icons.waves), text: AppL10n.tabNeonWave),
+            Tab(icon: const Icon(Icons.tune), text: AppL10n.tabCustomStudio),
           ],
         ),
       ),
@@ -329,7 +333,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
     final keyOpacity = waveEnabled
         ? (previewCustomMode ? _settings.customWaveKeyOpacity : _settings.waveKeyOpacity).clamp(0.4, 1.0)
         : 0.92;
-    final styleLabel = _waveStyles.firstWhere((s) => s.id == waveStyle, orElse: () => _waveStyles.first).label;
+    final styleLabel = AppL10n.waveStyleLabel(waveStyle);
 
     final hasBgImage = _settings.customBgImagePath.isNotEmpty && File(_settings.customBgImagePath).existsSync();
     final isPastelDream = !previewCustomMode && !hasBgImage && _settings.theme == 'pastel_dream';
@@ -415,7 +419,9 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                         border: Border.all(color: (waveEnabled ? waveC1 : glow).withValues(alpha: 0.45)),
                       ),
                       child: Text(
-                        waveEnabled ? '${previewCustomMode ? "Custom" : "Neon"}: $styleLabel' : 'Tap keys',
+                        waveEnabled
+                            ? '${previewCustomMode ? AppL10n.t("Custom", "कस्टम") : AppL10n.t("Neon", "नियॉन")}: $styleLabel'
+                            : AppL10n.tapKeys,
                         style: TextStyle(
                           color: waveEnabled ? waveC1 : keyText.withValues(alpha: 0.85),
                           fontSize: 9.5,
@@ -591,7 +597,9 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                 child: Column(
                   children: [
                     Text(
-                      preset.id == 'neon_wave' ? '${preset.name} ✨' : preset.name,
+                      preset.id == 'neon_wave'
+                          ? '${AppL10n.presetName(preset.id, preset.name)} ✨'
+                          : AppL10n.presetName(preset.id, preset.name),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -607,12 +615,12 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                                 minimumSize: const Size(0, 34),
                                 padding: const EdgeInsets.symmetric(horizontal: 6),
                               ),
-                              child: Text(isSelected ? 'Active ✓' : 'Apply'),
+                              child: Text(isSelected ? AppL10n.activeCheck : AppL10n.apply),
                             ),
                           ),
                           const SizedBox(width: 6),
                           IconButton.filledTonal(
-                            tooltip: 'Edit Neon Wave',
+                            tooltip: AppL10n.editNeonWaveTooltip,
                             onPressed: _editNeonWavePreset,
                             icon: const Icon(Icons.edit, size: 18),
                           ),
@@ -622,7 +630,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                       FilledButton.tonal(
                         onPressed: () => _applyPreset(preset),
                         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(34)),
-                        child: Text(isSelected ? 'Active ✓' : 'Apply'),
+                        child: Text(isSelected ? AppL10n.activeCheck : AppL10n.apply),
                       ),
                   ],
                 ),
@@ -654,8 +662,8 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: Icon(Icons.waves, color: waveActive ? w1 : null),
-                  title: const Text('Enable Neon Wave Effect', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('Independent Neon Wave preset effect (does not change Custom Studio)'),
+                  title: Text(AppL10n.enableNeonWave, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(AppL10n.enableNeonWaveSub),
                   value: waveActive,
                   onChanged: (v) {
                     _saveCustom(_settings.copyWith(
@@ -680,7 +688,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                         Container(width: 14, height: 14, decoration: BoxDecoration(color: w3, shape: BoxShape.circle)),
                         const SizedBox(width: 10),
                         Text(
-                          _waveStyles.firstWhere((s) => s.id == _settings.waveStyle, orElse: () => _waveStyles.first).label,
+                          AppL10n.waveStyleLabel(_settings.waveStyle),
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ],
@@ -688,7 +696,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                     TextButton.icon(
                       onPressed: _resetNeonWaveToDefault,
                       icon: const Icon(Icons.restart_alt, size: 18),
-                      label: const Text('Reset Default'),
+                      label: Text(AppL10n.resetDefault),
                     ),
                   ],
                 ),
@@ -734,7 +742,7 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
     required ValueChanged<double> onKeyOpacityChanged,
   }) {
     return [
-      Text('Select Wave Type', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+      Text(AppL10n.selectWaveType, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 8),
       Wrap(
         spacing: 10,
@@ -770,13 +778,13 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          item.label,
+                          AppL10n.waveStyleLabel(item.id),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          item.subtitle,
+                          AppL10n.waveStyleSub(item.id),
                           style: Theme.of(context).textTheme.bodySmall,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -795,17 +803,17 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
-            'Prism RGB uses a full multi-color spectrum wave automatically.',
+            AppL10n.prismRgbHint,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
           ),
         ),
-      _colorRow('Wave Peak Color', color1, onColor1Changed),
-      _colorRow('Wave Mid Color', color2, onColor2Changed),
-      _colorRow('Wave Trail Color', color3, onColor3Changed),
+      _colorRow(AppL10n.wavePeakColor, color1, onColor1Changed),
+      _colorRow(AppL10n.waveMidColor, color2, onColor2Changed),
+      _colorRow(AppL10n.waveTrailColor, color3, onColor3Changed),
       const Divider(height: 24),
-      _sliderTile('Wave Speed / Duration (${durationMs.round()} ms)', durationMs, 450, 1500, onDurationChanged),
-      _sliderTile('Wave Reach (${radiusDp.round()} dp)', radiusDp, 80, 240, onRadiusChanged),
-      _sliderTile('Key Opacity over Wave (${(keyOpacity * 100).round()}%)', keyOpacity, 0.40, 1.0, onKeyOpacityChanged),
+      _sliderTile(AppL10n.waveSpeedLabel(durationMs.round()), durationMs, 450, 1500, onDurationChanged),
+      _sliderTile(AppL10n.waveReachLabel(radiusDp.round()), radiusDp, 80, 240, onRadiusChanged),
+      _sliderTile(AppL10n.keyOpacityLabel((keyOpacity * 100).round()), keyOpacity, 0.40, 1.0, onKeyOpacityChanged),
     ];
   }
 
@@ -814,8 +822,8 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
       padding: const EdgeInsets.all(16),
       children: [
         SwitchListTile(
-          title: const Text('Use Custom Theme'),
-          subtitle: const Text('Override preset with custom colors, gradients, image & custom wave'),
+          title: Text(AppL10n.useCustomTheme),
+          subtitle: Text(AppL10n.useCustomThemeSub),
           value: _settings.useCustomTheme,
           onChanged: (v) => _saveCustom(_settings.copyWith(useCustomTheme: v)),
         ),
@@ -824,12 +832,12 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
           child: OutlinedButton.icon(
             onPressed: _resetCustomStudioToDefault,
             icon: const Icon(Icons.restore),
-            label: const Text('Reset Custom Studio to Default'),
+            label: Text(AppL10n.resetCustomStudio),
           ),
         ),
         SwitchListTile(
-          title: const Text('Custom Theme Wave Effect'),
-          subtitle: const Text('Separate wave only for Custom Studio & photo backgrounds'),
+          title: Text(AppL10n.customWaveTitle),
+          subtitle: Text(AppL10n.customWaveSub),
           value: _settings.customWaveEnabled,
           onChanged: (v) => _saveCustom(_settings.copyWith(customWaveEnabled: v, useCustomTheme: true)),
         ),
@@ -854,60 +862,60 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
           const Divider(height: 24),
         ],
         SwitchListTile(
-          title: const Text('Gradient Background'),
+          title: Text(AppL10n.gradientBg),
           value: _settings.useGradientBg,
           onChanged: (v) => _saveCustom(_settings.copyWith(useGradientBg: v, useCustomTheme: true)),
         ),
         const SizedBox(height: 8),
-        _colorRow('Background Color', _settings.customBgColor, (hex) {
+        _colorRow(AppL10n.bgColor, _settings.customBgColor, (hex) {
           _saveCustom(_settings.copyWith(customBgColor: hex, useCustomTheme: true));
         }),
         if (_settings.useGradientBg)
-          _colorRow('Gradient End Color', _settings.customBgGradientEnd, (hex) {
+          _colorRow(AppL10n.gradientEndColor, _settings.customBgGradientEnd, (hex) {
             _saveCustom(_settings.copyWith(customBgGradientEnd: hex, useCustomTheme: true));
           }),
-        _colorRow('Key Fill Color', _settings.customKeyBgColor, (hex) {
+        _colorRow(AppL10n.keyFillColor, _settings.customKeyBgColor, (hex) {
           _saveCustom(_settings.copyWith(customKeyBgColor: hex, useCustomTheme: true));
         }),
-        _colorRow('Key Text Color', _settings.customKeyTextColor, (hex) {
+        _colorRow(AppL10n.keyTextColor, _settings.customKeyTextColor, (hex) {
           _saveCustom(_settings.copyWith(customKeyTextColor: hex, useCustomTheme: true));
         }),
-        _colorRow('Key Border Color', _settings.customBorderColor, (hex) {
+        _colorRow(AppL10n.keyBorderColor, _settings.customBorderColor, (hex) {
           _saveCustom(_settings.copyWith(customBorderColor: hex, useCustomTheme: true));
         }),
-        _colorRow('Glow / Accent Color', _settings.customGlowColor, (hex) {
+        _colorRow(AppL10n.glowAccentColor, _settings.customGlowColor, (hex) {
           _saveCustom(_settings.copyWith(customGlowColor: hex, useCustomTheme: true));
         }),
         const Divider(height: 24),
         ListTile(
           leading: const Icon(Icons.wallpaper),
-          title: const Text('Custom Background Image'),
-          subtitle: Text(_settings.customBgImagePath.isEmpty ? 'Select & crop photo to fit keyboard' : 'Cropped image active'),
+          title: Text(AppL10n.customBgImage),
+          subtitle: Text(_settings.customBgImagePath.isEmpty ? AppL10n.customBgImageEmpty : AppL10n.customBgImageActive),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_settings.customBgImagePath.isNotEmpty) ...[
                 IconButton(
-                  tooltip: 'Re-crop',
+                  tooltip: AppL10n.recrop,
                   icon: const Icon(Icons.crop),
                   onPressed: _recropExistingImage,
                 ),
                 IconButton(
-                  tooltip: 'Remove',
+                  tooltip: AppL10n.remove,
                   icon: const Icon(Icons.delete_outline),
                   onPressed: _clearBackgroundImage,
                 ),
               ],
               FilledButton.tonal(
                 onPressed: _pickBackgroundImage,
-                child: Text(_settings.customBgImagePath.isEmpty ? 'Select & Crop' : 'Change'),
+                child: Text(_settings.customBgImagePath.isEmpty ? AppL10n.selectAndCrop : AppL10n.change),
               ),
             ],
           ),
         ),
         if (_settings.customBgImagePath.isNotEmpty)
           _sliderTile(
-            'Background Dim Overlay',
+            AppL10n.bgDimOverlay,
             _settings.bgImageDimAlpha,
             0.1,
             0.85,
@@ -915,35 +923,35 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
           ),
         const Divider(height: 24),
         _sliderTile(
-          'Keyboard Height (${_settings.keyboardHeightDp.round()} dp)',
+          AppL10n.kbHeightLabel(_settings.keyboardHeightDp.round()),
           _settings.keyboardHeightDp,
           260,
           400,
           (v) => _saveCustom(_settings.copyWith(keyboardHeightDp: v)),
         ),
         _sliderTile(
-          'Key Corner Radius (${_settings.keyCornerRadiusDp.round()} dp)',
+          AppL10n.cornerRadiusLabel(_settings.keyCornerRadiusDp.round()),
           _settings.keyCornerRadiusDp,
           0,
           22,
           (v) => _saveCustom(_settings.copyWith(keyCornerRadiusDp: v)),
         ),
         _sliderTile(
-          'Key Border Width (${_settings.keyBorderWidthDp.toStringAsFixed(1)} dp)',
+          AppL10n.borderWidthLabel(_settings.keyBorderWidthDp.toStringAsFixed(1)),
           _settings.keyBorderWidthDp,
           0,
           3,
           (v) => _saveCustom(_settings.copyWith(keyBorderWidthDp: v)),
         ),
         _sliderTile(
-          'Key Spacing (${_settings.keySpacingDp.toStringAsFixed(1)} dp)',
+          AppL10n.keySpacingLabel(_settings.keySpacingDp.toStringAsFixed(1)),
           _settings.keySpacingDp,
           1,
           6,
           (v) => _saveCustom(_settings.copyWith(keySpacingDp: v)),
         ),
         _sliderTile(
-          'Key Label Size (${_settings.keyTextSizeSp.round()} sp)',
+          AppL10n.keyLabelSizeLabel(_settings.keyTextSizeSp.round()),
           _settings.keyTextSizeSp,
           14,
           24,
@@ -952,14 +960,14 @@ class _ThemesScreenState extends State<ThemesScreen> with TickerProviderStateMix
         const SizedBox(height: 8),
         ListTile(
           leading: const Icon(Icons.font_download_outlined),
-          title: const Text('Font Style'),
+          title: Text(AppL10n.fontStyle),
           trailing: DropdownButton<String>(
             value: _settings.fontStyle,
-            items: const [
-              DropdownMenuItem(value: 'sans', child: Text('Clean Sans')),
-              DropdownMenuItem(value: 'serif', child: Text('Classic Serif')),
-              DropdownMenuItem(value: 'mono', child: Text('Monospace')),
-              DropdownMenuItem(value: 'bold', child: Text('Bold Rounded')),
+            items: [
+              DropdownMenuItem(value: 'sans', child: Text(AppL10n.fontSans)),
+              DropdownMenuItem(value: 'serif', child: Text(AppL10n.fontSerif)),
+              DropdownMenuItem(value: 'mono', child: Text(AppL10n.fontMono)),
+              DropdownMenuItem(value: 'bold', child: Text(AppL10n.fontBold)),
             ],
             onChanged: (v) {
               if (v != null) _saveCustom(_settings.copyWith(fontStyle: v));

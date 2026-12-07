@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     
     <application
-        android:label="AIKeyboard"
+        android:label="Smart Keyboard"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -37,7 +37,7 @@
 
         <service
             android:name=".KeyboardService"
-            android:label="AIKeyboard"
+            android:label="Smart Keyboard"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:exported="true">
             <intent-filter>

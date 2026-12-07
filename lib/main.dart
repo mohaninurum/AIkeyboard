@@ -1,6 +1,8 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'l10n/app_localizations.dart';
+import 'screens/language_selection_screen.dart';
 import 'screens/privacy_screen.dart';
+import 'screens/splash_screen.dart';
 import 'services/platform_bridge.dart';
 import 'sounds_screen.dart';
 import 'themes_screen.dart';
@@ -10,29 +12,37 @@ void main() {
 }
 
 class SystemKeyboardApp extends StatelessWidget {
-  const SystemKeyboardApp({super.key});
+  final bool showSplash;
+
+  const SystemKeyboardApp({super.key, this.showSplash = true});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AIKeyboard',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      themeMode: ThemeMode.system,
-      home: const HomeScreen(),
+    return AnimatedBuilder(
+      animation: AppLocaleController.instance,
+      builder: (context, _) {
+        return MaterialApp(
+          title: AppL10n.appTitle,
+          locale: Locale(AppLocaleController.instance.langCode),
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: Colors.deepPurple,
+              brightness: Brightness.light,
+            ),
+            useMaterial3: true,
+          ),
+          darkTheme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: Colors.deepPurple,
+              brightness: Brightness.dark,
+            ),
+            useMaterial3: true,
+          ),
+          themeMode: ThemeMode.system,
+          home: showSplash ? const SplashScreen() : const HomeScreen(),
+        );
+      },
     );
   }
 }
@@ -46,18 +56,22 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   KeyboardStatus _status = const KeyboardStatus();
-  Uint8List? _insertedGifBytes;
-  String? _insertedMimeType;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppLocaleController.instance.addListener(_onLocaleChanged);
     _refreshStatus();
+  }
+
+  void _onLocaleChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    AppLocaleController.instance.removeListener(_onLocaleChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -89,25 +103,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AIKeyboard'),
+        title: Text(AppL10n.appTitle),
         actions: [
           IconButton(
+            icon: const Icon(Icons.translate_rounded),
+            tooltip: AppL10n.tooltipAppLanguage,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const LanguageSelectionScreen(openedFromHome: true)),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.palette_outlined),
-            tooltip: 'Themes & Layout',
+            tooltip: AppL10n.tooltipThemes,
             onPressed: () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemesScreen()));
             },
           ),
           IconButton(
             icon: const Icon(Icons.volume_up_outlined),
-            tooltip: 'Sounds & Haptics',
+            tooltip: AppL10n.tooltipSounds,
             onPressed: () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const SoundsScreen()));
             },
           ),
           IconButton(
             icon: const Icon(Icons.shield_outlined),
-            tooltip: 'Privacy Controls',
+            tooltip: AppL10n.tooltipPrivacy,
             onPressed: () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyScreen()));
             },
@@ -134,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Icon(Icons.keyboard_alt_rounded, size: 64, color: cs.onPrimaryContainer),
                   const SizedBox(height: 12),
                   Text(
-                    'Welcome to AIKeyboard',
+                    AppL10n.welcomeTitle,
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.bold,
                           color: cs.onPrimaryContainer,
@@ -143,95 +167,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Handwriting • Trending GIFs & Memes • Emoji Combos • Custom Studio',
+                    AppL10n.heroSubtitle,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: cs.onPrimaryContainer.withValues(alpha: 0.85),
                         ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      Chip(
-                        avatar: Icon(
-                          _status.isEnabled ? Icons.check_circle : Icons.radio_button_unchecked,
-                          size: 16,
-                          color: _status.isEnabled ? Colors.green : cs.onSurfaceVariant,
-                        ),
-                        label: Text(_status.isEnabled ? 'Keyboard Enabled' : 'Not Enabled'),
-                      ),
-                      Chip(
-                        avatar: Icon(
-                          _status.isSelected ? Icons.check_circle : Icons.keyboard_hide_outlined,
-                          size: 16,
-                          color: _status.isSelected ? Colors.green : cs.onSurfaceVariant,
-                        ),
-                        label: Text(_status.isSelected ? 'Active Default' : 'Not Selected'),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
             const SizedBox(height: 20),
-            TextField(
-              maxLines: 2,
-              contentInsertionConfiguration: ContentInsertionConfiguration(
-                allowedMimeTypes: const ['image/gif', 'image/webp', 'image/png'],
-                onContentInserted: (KeyboardInsertedContent content) {
-                  if (content.hasData && content.data != null) {
-                    setState(() {
-                      _insertedGifBytes = content.data;
-                      _insertedMimeType = content.mimeType;
-                    });
-                  }
-                },
-              ),
-              decoration: InputDecoration(
-                labelText: 'Test your keyboard (text, emojis & GIFs)',
-                hintText: 'Tap here to try Handwriting, Swipe, Emoji & GIFs...',
-                prefixIcon: const Icon(Icons.edit),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                filled: true,
-                fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-              ),
-            ),
-            if (_insertedGifBytes != null) ...[
-              const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Inserted Rich Content ($_insertedMimeType)',
-                              style: Theme.of(context).textTheme.labelMedium),
-                          IconButton(
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () => setState(() => _insertedGifBytes = null),
-                          ),
-                        ],
-                      ),
-                      Center(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(_insertedGifBytes!, height: 140, fit: BoxFit.contain),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 20),
             _buildStepCard(
               context,
-              title: 'Step 1: Enable Keyboard',
-              description: 'Enable AIKeyboard in your Android input method settings.',
+              title: AppL10n.step1Title,
+              description: AppL10n.step1Desc,
               icon: Icons.settings,
               done: _status.isEnabled,
               onTap: _openKeyboardSettings,
@@ -239,15 +188,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 12),
             _buildStepCard(
               context,
-              title: 'Step 2: Select Keyboard',
-              description: 'Switch your active keyboard to AIKeyboard.',
+              title: AppL10n.step2Title,
+              description: AppL10n.step2Desc,
               icon: Icons.check_circle_outline,
               done: _status.isSelected,
               onTap: _showInputMethodPicker,
             ),
             const SizedBox(height: 24),
             Text(
-              'Explore Features & Studios',
+              AppL10n.exploreTitle,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
@@ -262,15 +211,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _featureTile(
                   context,
                   icon: Icons.palette_outlined,
-                  title: 'Themes & Layout',
-                  subtitle: 'Gradients, Neon Wave, Bg Image & Keys',
+                  title: AppL10n.themesTileTitle,
+                  subtitle: AppL10n.themesTileSub,
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemesScreen())),
                 ),
                 _featureTile(
                   context,
                   icon: Icons.volume_up_outlined,
-                  title: 'Sounds & Haptics',
-                  subtitle: 'Mechanical, Water, Vibration',
+                  title: AppL10n.soundsTileTitle,
+                  subtitle: AppL10n.soundsTileSub,
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SoundsScreen())),
                 ),
               ],

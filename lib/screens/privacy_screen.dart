@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 import '../models/keyboard_settings.dart';
 import '../services/platform_bridge.dart';
 
@@ -37,13 +38,11 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear All Keyboard History?'),
-        content: const Text(
-          'This removes clipboard history, recent emojis, recent GIFs, learned word frequencies, and cached GIF files.',
-        ),
+        title: Text(AppL10n.clearDialogTitle),
+        content: Text(AppL10n.clearDialogBody),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear All')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(AppL10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(AppL10n.clearAll)),
         ],
       ),
     );
@@ -51,14 +50,14 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
     await PlatformBridge.clearAllUserData();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All local keyboard history & media cache cleared!')),
+      SnackBar(content: Text(AppL10n.historyClearedMsg)),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Privacy & Security')),
+      appBar: AppBar(title: Text(AppL10n.privacyTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -66,39 +65,37 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               children: [
                 Card(
                   color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.4),
-                  child: const ListTile(
-                    leading: Icon(Icons.verified_user),
-                    title: Text('Password & Payment Shield Always Active'),
-                    subtitle: Text(
-                      'Passwords, PINs, OTPs, credit card numbers, and fields marked no-personalized-learning are automatically blocked from AI services, clipboard history, and word learning.',
-                    ),
+                  child: ListTile(
+                    leading: const Icon(Icons.verified_user),
+                    title: Text(AppL10n.privacyShieldTitle),
+                    subtitle: Text(AppL10n.privacyShieldSub),
                   ),
                 ),
                 const SizedBox(height: 12),
                 SwitchListTile(
-                  title: const Text('Incognito Mode'),
-                  subtitle: const Text('Pause learning, recent history, clipboard capture, and cloud AI'),
+                  title: Text(AppL10n.incognitoMode),
+                  subtitle: Text(AppL10n.incognitoModeSub),
                   value: _settings.incognitoMode,
                   secondary: const Icon(Icons.visibility_off_outlined),
                   onChanged: (v) => _update(_settings.copyWith(incognitoMode: v)),
                 ),
                 SwitchListTile(
-                  title: const Text('Allow Cloud AI Requests'),
-                  subtitle: const Text('When disabled, AI features always stay 100% offline on-device'),
+                  title: Text(AppL10n.allowCloudAi),
+                  subtitle: Text(AppL10n.allowCloudAiSub),
                   value: _settings.aiCloudEnabled,
                   secondary: const Icon(Icons.cloud_outlined),
                   onChanged: (v) => _update(_settings.copyWith(aiCloudEnabled: v)),
                 ),
                 SwitchListTile(
-                  title: const Text('Clipboard History Capture'),
-                  subtitle: const Text('Save non-sensitive copied text for quick paste'),
+                  title: Text(AppL10n.clipboardCapture),
+                  subtitle: Text(AppL10n.clipboardCaptureSub),
                   value: _settings.clipboardCaptureEnabled,
                   secondary: const Icon(Icons.content_paste),
                   onChanged: (v) => _update(_settings.copyWith(clipboardCaptureEnabled: v)),
                 ),
                 SwitchListTile(
-                  title: const Text('Personalized Typing Learning'),
-                  subtitle: const Text('Rank your frequently typed words higher locally'),
+                  title: Text(AppL10n.personalizedLearning),
+                  subtitle: Text(AppL10n.personalizedLearningSub),
                   value: _settings.learnFromTyping,
                   secondary: const Icon(Icons.psychology_outlined),
                   onChanged: (v) => _update(_settings.copyWith(learnFromTyping: v)),
@@ -107,7 +104,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                 FilledButton.tonalIcon(
                   onPressed: _wipeData,
                   icon: const Icon(Icons.delete_forever),
-                  label: const Text('Clear Clipboard, History & GIF Cache'),
+                  label: Text(AppL10n.clearHistoryBtn),
                 ),
               ],
             ),

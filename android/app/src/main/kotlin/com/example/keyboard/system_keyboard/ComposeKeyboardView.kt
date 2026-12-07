@@ -1436,8 +1436,8 @@ class ComposeKeyboardView(
             keyPreviewBadge.animate().cancel()
             keyPreviewBadge.visibility = View.GONE
         } else {
-            // Brief post-release hold keeps quick taps visibly flashing above the key
-            repeatHandler.postDelayed(hidePreviewRunnable, 95L)
+            // Ultra-brief post-release flash then snap away immediately
+            repeatHandler.postDelayed(hidePreviewRunnable, 28L)
         }
     }
 
@@ -1446,9 +1446,9 @@ class ComposeKeyboardView(
         keyPreviewBadge.animate().cancel()
         keyPreviewBadge.animate()
             .alpha(0f)
-            .scaleX(0.92f)
-            .scaleY(0.92f)
-            .setDuration(55)
+            .scaleX(0.94f)
+            .scaleY(0.94f)
+            .setDuration(22)
             .setInterpolator(AccelerateInterpolator())
             .withEndAction {
                 keyPreviewBadge.visibility = View.GONE
@@ -1521,6 +1521,10 @@ class ComposeKeyboardView(
 
     override fun getHandwritingPreContext(): String {
         return (context as? KeyboardService)?.getHandwritingPreContext() ?: ""
+    }
+
+    override fun getHandwritingVocabulary(): List<String> {
+        return (context as? KeyboardService)?.getHandwritingVocabulary() ?: emptyList()
     }
 
     override fun onHandwritingBackspaceKey() {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'l10n/app_localizations.dart';
 import 'services/platform_bridge.dart';
 
 class SoundsScreen extends StatefulWidget {
@@ -70,7 +71,7 @@ class _SoundsScreenState extends State<SoundsScreen> {
     await PlatformBridge.playDemoSound(soundId);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Keypress sound updated!'), duration: Duration(seconds: 1)),
+      SnackBar(content: Text(AppL10n.soundUpdated), duration: const Duration(seconds: 1)),
     );
   }
 
@@ -88,20 +89,20 @@ class _SoundsScreenState extends State<SoundsScreen> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Keypress Sound & Haptics')),
+        appBar: AppBar(title: Text(AppL10n.soundsTitle)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Keypress Sound & Haptics'),
+        title: Text(AppL10n.soundsTitle),
         centerTitle: true,
       ),
       body: Column(
         children: [
           SwitchListTile(
-            title: const Text('Enable Keypress Sounds'),
-            subtitle: const Text('Play audio feedback when typing'),
+            title: Text(AppL10n.enableSound),
+            subtitle: Text(AppL10n.enableSoundSub),
             value: _isSoundEnabled,
             secondary: const Icon(Icons.volume_up),
             onChanged: _toggleSound,
@@ -111,7 +112,7 @@ class _SoundsScreenState extends State<SoundsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  const Text('Volume'),
+                  Text(AppL10n.volume),
                   Expanded(
                     child: Slider(
                       value: _soundVolume.clamp(0.1, 1.0),
@@ -128,8 +129,8 @@ class _SoundsScreenState extends State<SoundsScreen> {
               ),
             ),
           SwitchListTile(
-            title: const Text('Enable Haptic Feedback'),
-            subtitle: const Text('Vibrate on key presses'),
+            title: Text(AppL10n.enableHaptic),
+            subtitle: Text(AppL10n.enableHapticSub),
             value: _isHapticEnabled,
             secondary: const Icon(Icons.vibration),
             onChanged: _toggleHaptic,
@@ -138,10 +139,10 @@ class _SoundsScreenState extends State<SoundsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('Light')),
-                  ButtonSegment(value: 2, label: Text('Medium')),
-                  ButtonSegment(value: 3, label: Text('Strong')),
+                segments: [
+                  ButtonSegment(value: 1, label: Text(AppL10n.light)),
+                  ButtonSegment(value: 2, label: Text(AppL10n.medium)),
+                  ButtonSegment(value: 3, label: Text(AppL10n.strong)),
                 ],
                 selected: {_hapticStrength},
                 onSelectionChanged: (sel) async {
@@ -178,7 +179,7 @@ class _SoundsScreenState extends State<SoundsScreen> {
                       ),
                     ),
                     title: Text(
-                      sound['name']!,
+                      AppL10n.soundName(sound['id']!),
                       style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal),
                     ),
                     trailing: isSelected

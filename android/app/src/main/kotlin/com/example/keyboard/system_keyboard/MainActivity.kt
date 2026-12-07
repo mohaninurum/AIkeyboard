@@ -183,7 +183,7 @@ class MainActivity : FlutterActivity() {
                 "copyToSystemClipboard" -> {
                     val text = call.argument<String>("text") ?: ""
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("AIKeyboard", text))
+                    cm.setPrimaryClip(ClipData.newPlainText("Smart Keyboard", text))
                     prefs.addClipboardText(text)
                     result.success(true)
                 }
